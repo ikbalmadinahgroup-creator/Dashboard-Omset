@@ -3283,7 +3283,7 @@ def compute_corp_hari_ini(df_corp: pd.DataFrame, tanggal_acuan: date):
 # ========================= Sales & Marketing Project Tracker =========================
 
 _PROJECTS_PATH = os.path.join(DATA_DIR, "projects", "sales_marketing_projects.csv")
-_PROJECTS_COLUMNS = ["Nama Project", "Status", "Due Date", "PIC", "Cabang", "Progress (%)", "Kendala", "Catatan", "Action Plan"]
+_PROJECTS_COLUMNS = ["Nama Project", "Status", "Due Date", "PIC", "Cabang", "Progress (%)", "Milestone", "Kendala", "Catatan", "Action Plan"]
 _SEMUA_CABANG = "Semua Cabang"
 
 
@@ -3321,7 +3321,7 @@ def _read_projects() -> pd.DataFrame:
         df["Due Date"] = pd.to_datetime(df["Due Date"], errors="coerce").dt.date
     if "Progress (%)" in df.columns:
         df["Progress (%)"] = pd.to_numeric(df["Progress (%)"], errors="coerce").fillna(0).clip(0, 100)
-    for c in ["PIC", "Cabang", "Kendala", "Catatan", "Action Plan"]:
+    for c in ["PIC", "Cabang", "Milestone", "Kendala", "Catatan", "Action Plan"]:
         if c in df.columns:
             df[c] = df[c].where(df[c].notna(), "")
     return df.reset_index(drop=True)
@@ -3421,6 +3421,10 @@ def render_project_progress_bar(row) -> str:
         notes_html += f"<div style='margin-top:2px;'><b style='color:#374151;'>📝 Catatan:</b> {catatan}</div>"
     if action_plan:
         notes_html += f"<div style='margin-top:2px;'><b style='color:#0f766e;'>🎯 Action Plan:</b> {action_plan}</div>"
+    _ms_items = _parse_ms(row.get("Milestone"))
+    if _ms_items:
+        notes_html += ("<div style='margin-top:6px;font-size:0.85em;color:#374151;'>"
+                       + " · ".join(f"{'✅' if d else '⬜'} {t}" for t, d in _ms_items) + "</div>")
     # PENTING: seluruh HTML digabung jadi SATU baris tanpa newline/indentasi.
     # Kalau ditulis multi-baris dengan indentasi (spasi di depan tiap baris),
     # parser Markdown Streamlit bisa salah mengira sebagian baris itu sebagai
@@ -3461,12 +3465,12 @@ def render_project_progress_bar(row) -> str:
 
 _DM_PROJECTS_PATH = os.path.join(DATA_DIR, "projects", "digital_marketing_projects.csv")
 _DM_WEEKLY_PATH = os.path.join(DATA_DIR, "projects", "digital_marketing_weekly.csv")
-_DM_COLUMNS = ["Nama Project", "Kategori", "Cabang", "PIC", "Status", "Mulai", "Due Date", "Progress (%)",
+_DM_COLUMNS = ["Nama Project", "Kategori", "Cabang", "PIC", "Status", "Mulai", "Due Date", "Progress (%)", "Milestone",
                "Update Minggu Ini", "Kendala", "Rencana Minggu Depan"]
 _DM_WEEKLY_COLUMNS = ["Minggu", "Nama Project", "Kategori", "Cabang", "PIC", "Status", "Progress (%)", "Update Minggu Ini"]
 _DM_KATEGORI_OPTIONS = ["Meta Ads", "Google Ads", "TikTok", "Konten Sosmed", "SEO / Website",
                         "Google Maps / GMB", "Marketplace", "Event / Promo", "Lainnya"]
-_DM_TEXT_COLS = ["Kategori", "Cabang", "PIC", "Update Minggu Ini", "Kendala", "Rencana Minggu Depan"]
+_DM_TEXT_COLS = ["Kategori", "Cabang", "Milestone", "PIC", "Update Minggu Ini", "Kendala", "Rencana Minggu Depan"]
 
 
 def _week_start(d: date) -> date:
@@ -3618,13 +3622,89 @@ def export_dm_excel(df: pd.DataFrame, hist: pd.DataFrame) -> bytes:
 # formulir Update per project (slider progress, dropdown, kalender), supaya
 # mudah diisi termasuk dari HP. Tabel tetap ada untuk edit massal.
 
+# Progress TIDAK lagi diisi bebas (geser slider), tapi dihitung dari langkah
+# (milestone) yang sudah dicentang: progress = langkah selesai / total langkah.
+# Setiap project mendapat langkah standar (bisa diubah per project). Disimpan
+# di kolom "Milestone" sebagai teks per baris: "[x] langkah" / "[ ] langkah".
+_MS_TEMPLATES = {
+    "sm": [
+        "Rencana & target disepakati",
+        "Kebutuhan disiapkan (materi, budget, SDM)",
+        "Sosialisasi ke cabang / tim",
+        "Eksekusi di cabang berjalan",
+        "Monitoring & evaluasi hasil vs target",
+        "Laporan & tindak lanjut",
+    ],
+    "dm": [
+        "Brief & target (KPI) disepakati",
+        "Materi kreatif & copy siap",
+        "Budget & setting campaign disetujui",
+        "Campaign live / eksekusi berjalan",
+        "Monitoring & optimasi",
+        "Evaluasi hasil vs target",
+        "Laporan & rekomendasi tindak lanjut",
+    ],
+}
+
+
+def _parse_ms(text) -> list:
+    items = []
+    if text is None or (isinstance(text, float) and pd.isna(text)):
+        return items
+    for line in str(text).splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        done = line[:3].lower() == "[x]"
+        if line[:3].lower() in ("[x]", "[ ]"):
+            line = line[3:].strip()
+        if line:
+            items.append((line, done))
+    return items
+
+
+def _ms_to_text(items) -> str:
+    return "\n".join(f"[{'x' if d else ' '}] {t}" for t, d in items)
+
+
+def _ms_progress(items) -> int:
+    return int(round(sum(1 for _, d in items if d) / len(items) * 100)) if items else 0
+
+
+def _ms_next(items) -> str:
+    return next((t for t, d in items if not d), "")
+
+
+def _ms_items_for_row(row: dict, template_key: str) -> list:
+    """Langkah project; project lama tanpa langkah memakai template, dengan
+    langkah awal dicentang sesuai progress yang sudah tercatat."""
+    items = _parse_ms(row.get("Milestone"))
+    if items:
+        return items
+    steps = _MS_TEMPLATES.get(template_key, _MS_TEMPLATES["sm"])
+    try:
+        p = float(row.get("Progress (%)") or 0)
+    except (TypeError, ValueError):
+        p = 0
+    k = int(round(p / 100 * len(steps)))
+    return [(t, i < k) for i, t in enumerate(steps)]
+
+
+def _ms_summary(row) -> tuple:
+    """(teks 'x/y langkah', langkah berikutnya) untuk tampilan."""
+    items = _parse_ms(row.get("Milestone"))
+    if not items:
+        return "", ""
+    return f"{sum(1 for _, d in items if d)}/{len(items)} langkah", _ms_next(items)
+
+
 _SM_FORM_SPEC = [
     dict(col="Nama Project", kind="text", label="Nama project", ph="mis. Program SMK x MFlash"),
     dict(col="PIC", kind="text", label="PIC (penanggung jawab)", ph="mis. Ikbal"),
     dict(col="Cabang", kind="multi", label="Cabang (boleh lebih dari satu)", options=None, ph="Pilih cabang"),
     dict(col="Status", kind="status", label="Status"),
     dict(col="Due Date", kind="date", label="Target selesai (due date)"),
-    dict(col="Progress (%)", kind="progress", label="Progress"),
+    dict(col="Progress (%)", kind="milestone", label="Progress", template="sm"),
     dict(col="Kendala", kind="area", label="⚠️ Kendala", ph="Hambatan yang sedang dihadapi (boleh kosong)"),
     dict(col="Catatan", kind="area", label="📝 Catatan", ph="Info tambahan (boleh kosong)"),
     dict(col="Action Plan", kind="area", label="🎯 Action plan", ph="Langkah berikutnya (boleh kosong)"),
@@ -3639,7 +3719,7 @@ _DM_FORM_SPEC = [
     dict(col="Status", kind="status", label="Status"),
     dict(col="Mulai", kind="date", label="Tanggal mulai"),
     dict(col="Due Date", kind="date", label="Target selesai (due date)"),
-    dict(col="Progress (%)", kind="progress", label="Progress"),
+    dict(col="Progress (%)", kind="milestone", label="Progress", template="dm"),
     dict(col="Update Minggu Ini", kind="area", label="✅ Update minggu ini", ph="Apa yang sudah dikerjakan minggu ini"),
     dict(col="Kendala", kind="area", label="⚠️ Kendala", ph="Hambatan yang sedang dihadapi (boleh kosong)"),
     dict(col="Rencana Minggu Depan", kind="area", label="🎯 Rencana minggu depan", ph="Target minggu depan"),
@@ -3697,13 +3777,36 @@ def _project_form_fields(spec, key: str, row: dict = None) -> dict:
             elif f["kind"] == "date":
                 vals[f["col"]] = st.date_input(f["label"], value=_to_date_or_none(cur), format="DD/MM/YYYY", key=k)
     for f in spec:
-        if f["kind"] == "progress":
-            try:
-                cur = int(round(float(row.get(f["col"]) or 0) / 5) * 5)
-            except (TypeError, ValueError):
-                cur = 0
-            vals[f["col"]] = st.slider(f"{f['label']} (%)", 0, 100, value=cur, step=5, key=f"{key}_prog",
-                                       help="Geser ke 100% kalau sudah selesai. Status otomatis jadi Selesai.")
+        if f["kind"] == "milestone":
+            tkey = f.get("template", "sm")
+            if not row:
+                # Project baru: tentukan langkahnya, progress mulai 0%.
+                steps = _MS_TEMPLATES.get(tkey, _MS_TEMPLATES["sm"])
+                n = len(steps)
+                st.markdown("**📏 Langkah-langkah project** (progress dihitung dari langkah yang selesai)")
+                txt = st.text_area(
+                    "Satu langkah per baris. Ubah, tambah, atau hapus sesuai project ini.",
+                    value="\n".join(steps), height=170, key=f"{key}_ms_text",
+                    help=f"Contoh: {n} langkah berarti tiap langkah bernilai ±{100 / n:.0f}%.")
+                items = [(t.strip(), False) for t in txt.splitlines() if t.strip()]
+                vals["Milestone"] = _ms_to_text(items)
+                vals[f["col"]] = 0
+            else:
+                items = _ms_items_for_row(row, tkey)
+                n = len(items)
+                st.markdown(f"**📏 Centang langkah yang sudah selesai** "
+                            f"(saat ini {sum(1 for _, d in items if d)}/{n} langkah = {_ms_progress(items)}%, "
+                            f"tiap langkah ±{100 / max(n, 1):.0f}%)")
+                checked = {}
+                for i, (t, d) in enumerate(items):
+                    checked[t] = st.checkbox(f"{i + 1}. {t}", value=d,
+                                             key=f"{key}_ms_{i}_{hashlib.md5(t.encode()).hexdigest()[:6]}")
+                txt = st.text_area("Ubah daftar langkah (opsional, satu per baris)",
+                                   value="\n".join(t for t, _ in items), height=120, key=f"{key}_ms_text",
+                                   help="Langkah yang namanya tidak diubah tetap mempertahankan centangnya.")
+                new_items = [(t.strip(), checked.get(t.strip(), False)) for t in txt.splitlines() if t.strip()]
+                vals["Milestone"] = _ms_to_text(new_items)
+                vals[f["col"]] = _ms_progress(new_items)
     acols = st.columns(len(areas)) if areas else []
     for c, f in zip(acols, areas):
         with c:
@@ -3719,6 +3822,8 @@ def _clean_project_vals(vals: dict) -> dict:
     # Sinkronkan status & progress supaya tidak saling bertentangan.
     if vals.get("Status") == "Selesai":
         vals["Progress (%)"] = 100
+        if vals.get("Milestone"):
+            vals["Milestone"] = _ms_to_text([(t, True) for t, _ in _parse_ms(vals["Milestone"])])
     elif p >= 100:
         vals["Status"] = "Selesai"
     elif p > 0 and vals.get("Status") == "Belum Mulai":
@@ -3812,7 +3917,7 @@ def render_project_list_table(df: pd.DataFrame, show_kategori: bool):
     d = df.assign(_o=df["Status"].map(_STATUS_ORDER).fillna(9)).sort_values(["_o", "Nama Project"])
     th = "padding:8px 10px;text-align:left;font-size:0.78em;color:#6b7280;text-transform:uppercase;letter-spacing:.04em;border-bottom:2px solid #e5e7eb;white-space:nowrap;"
     td = "padding:9px 10px;border-bottom:1px solid #f1f5f9;vertical-align:top;font-size:0.9em;"
-    heads = ["No", "Project"] + (["Kategori"] if show_kategori else []) + ["Cabang", "PIC", "Status", "Progress", "Due"]
+    heads = ["No", "Project"] + (["Kategori"] if show_kategori else []) + ["Cabang", "PIC", "Status", "Progress", "Langkah berikutnya", "Due"]
     rows_html = ""
     for i, (_, r) in enumerate(d.iterrows(), 1):
         color = _PROJECT_STATUS_COLORS.get(r["Status"], "#9ca3af")
@@ -3822,6 +3927,10 @@ def render_project_list_table(df: pd.DataFrame, show_kategori: bool):
                f'<div style="flex:1;background:#f1f5f9;border-radius:6px;height:8px;overflow:hidden;">'
                f'<div style="width:{pct:.0f}%;background:{color};height:100%;"></div></div>'
                f'<b style="color:{color};font-size:0.9em;">{pct:.0f}%</b></div>')
+        ms_txt, ms_next = _ms_summary(r)
+        if ms_txt:
+            bar += f'<div style="color:#6b7280;font-size:0.75em;margin-top:2px;">{ms_txt}</div>'
+        nxt = ms_next if r["Status"] != "Selesai" else "—"
         cab = r.get("Cabang") or "-"
         cells = [f'<td style="{td}color:#9ca3af;">{i}</td>',
                  f'<td style="{td}font-weight:600;color:#111827;min-width:180px;">{r["Nama Project"]}</td>']
@@ -3831,6 +3940,7 @@ def render_project_list_table(df: pd.DataFrame, show_kategori: bool):
                   f'<td style="{td}color:#374151;white-space:nowrap;">{r.get("PIC") or "-"}</td>',
                   f'<td style="{td}white-space:nowrap;">{render_project_status_badge(r["Status"])}</td>',
                   f'<td style="{td}">{bar}</td>',
+                  f'<td style="{td}color:#374151;min-width:150px;">{nxt or "-"}</td>',
                   f'<td style="{td}white-space:nowrap;color:{"#dc2626" if overdue else "#374151"};">'
                   f'{_fmt_due(r.get("Due Date"))}{" ⚠️" if overdue else ""}</td>']
         rows_html += "<tr>" + "".join(cells) + "</tr>"
@@ -3845,6 +3955,11 @@ def _cabang_item_html(r) -> str:
     color = _PROJECT_STATUS_COLORS.get(r["Status"], "#9ca3af")
     pct = float(r.get("Progress (%)") or 0)
     meta = f'{r["Status"]} · PIC: {r.get("PIC") or "-"} · Due: {_fmt_due(r.get("Due Date"))}'
+    ms_txt, ms_next = _ms_summary(r)
+    if ms_txt:
+        meta += f' · {ms_txt}'
+    if ms_next and r["Status"] != "Selesai":
+        meta += f'<br>➡️ Berikutnya: {ms_next}'
     return (f'<div style="padding:7px 0;border-top:1px solid #f1f5f9;">'
             f'<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;">'
             f'<span style="color:#111827;font-weight:600;font-size:0.9em;">'
@@ -4946,7 +5061,9 @@ with tab7:
                     "PIC": st.column_config.TextColumn("PIC", width="small"),
                     "Cabang": st.column_config.TextColumn("Cabang", width="small",
                                                           help="Pisahkan dengan koma, atau tulis Semua Cabang"),
-                    "Progress (%)": st.column_config.ProgressColumn(
+                    "Milestone": st.column_config.TextColumn("Langkah", disabled=True, width="small",
+                                                         help="Ubah lewat tombol Update project"),
+                "Progress (%)": st.column_config.ProgressColumn(
                         "Progress (%)", min_value=0, max_value=100, format="%d%%", width="small"
                     ),
                     "Kendala": st.column_config.TextColumn("Kendala", width="medium"),
@@ -5078,11 +5195,15 @@ with tab8:
         st.markdown("###### 📝 Catatan Review Minggu Ini")
         for _, r in df_view.iterrows():
             upd, ken, ren = r["Update Minggu Ini"].strip(), r["Kendala"].strip(), r["Rencana Minggu Depan"].strip()
-            if not (upd or ken or ren):
+            if not (upd or ken or ren or _parse_ms(r.get("Milestone"))):
                 continue
             color = _PROJECT_STATUS_COLORS.get(r["Status"], "#9ca3af")
             due = pd.to_datetime(r["Due Date"]).strftime("%d/%m/%Y") if pd.notna(r["Due Date"]) else "-"
             body = ""
+            _items = _parse_ms(r.get("Milestone"))
+            if _items:
+                body += ("<div style='margin-top:4px;font-size:0.85em;color:#374151;'>"
+                         + " · ".join(f"{'✅' if d else '⬜'} {t}" for t, d in _items) + "</div>")
             if upd:
                 body += f"<div style='margin-top:4px;'><b style='color:#1d4ed8;'>✅ Update:</b> {upd}</div>"
             if ken:
@@ -5122,7 +5243,9 @@ with tab8:
                                                                default="Belum Mulai", width="small"),
                     "Mulai": st.column_config.DateColumn("Mulai", format="DD/MM/YYYY", width="small"),
                     "Due Date": st.column_config.DateColumn("Due Date", format="DD/MM/YYYY", width="small"),
-                    "Progress (%)": st.column_config.NumberColumn("Progress (%)", min_value=0, max_value=100, step=5,
+                    "Milestone": st.column_config.TextColumn("Langkah", disabled=True, width="small",
+                                                             help="Ubah lewat tombol Update project"),
+                    "Progress (%)": st.column_config.NumberColumn("Progress (%)", min_value=0, max_value=100, step=5, disabled=True,
                                                                   format="%d%%", default=0, width="small"),
                     "Update Minggu Ini": st.column_config.TextColumn("Update Minggu Ini", width="large"),
                     "Kendala": st.column_config.TextColumn("Kendala", width="medium"),
