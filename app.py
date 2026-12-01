@@ -3728,6 +3728,9 @@ def _clean_project_vals(vals: dict) -> dict:
 
 def render_project_inputs(prefix: str, df: pd.DataFrame, spec, save_fn, columns):
     """Formulir Tambah Project + Update per project. save_fn(df_baru) menyimpan."""
+    flash = st.session_state.pop(f"{prefix}_flash", None)
+    if flash:
+        st.success(flash)
     st.markdown("###### ✍️ Input & Update Project")
 
     with st.expander("➕ Tambah project baru", expanded=df.empty):
@@ -3743,12 +3746,16 @@ def render_project_inputs(prefix: str, df: pd.DataFrame, spec, save_fn, columns)
             else:
                 new = pd.concat([df, pd.DataFrame([{c: vals.get(c) for c in columns}])], ignore_index=True)
                 save_fn(new)
-                st.success(f"Project \"{vals['Nama Project']}\" ditambahkan.")
+                st.session_state[f"{prefix}_flash"] = f"✅ Project \"{vals['Nama Project']}\" ditambahkan. Lihat di Daftar Project di bawah."
                 st.rerun()
 
     if df.empty:
         return
-    st.caption("Klik nama project untuk update progress, status, dan catatannya.")
+    st.markdown(f"###### 📋 Daftar Project ({len(df)})")
+    render_project_list_table(df, show_kategori="Kategori" in columns)
+    st.markdown("<br/>", unsafe_allow_html=True)
+    st.markdown("###### ✏️ Update Project")
+    st.caption("Klik nama project untuk update progress, status, cabang, dan catatannya.")
     order = {"Tertunda": 0, "Berjalan": 1, "Belum Mulai": 2, "Selesai": 3}
     for idx in sorted(df.index, key=lambda i: (order.get(df.at[i, "Status"], 9), str(df.at[i, "Nama Project"]))):
         r = df.loc[idx].to_dict()
@@ -3777,15 +3784,130 @@ def render_project_inputs(prefix: str, df: pd.DataFrame, spec, save_fn, columns)
                         if c in vals:
                             new.at[idx, c] = vals[c]
                     save_fn(new)
-                    st.success("Perubahan disimpan.")
+                    st.session_state[f"{prefix}_flash"] = f"✅ Perubahan \"{vals['Nama Project']}\" disimpan."
                     st.rerun()
             if hapus:
                 if not yakin:
                     st.warning("Centang \"Saya yakin ingin menghapus\" dulu, lalu klik Hapus lagi.")
                 else:
                     save_fn(df.drop(index=idx).reset_index(drop=True))
-                    st.success(f"Project \"{r['Nama Project']}\" dihapus.")
+                    st.session_state[f"{prefix}_flash"] = f"🗑️ Project \"{r['Nama Project']}\" dihapus."
                     st.rerun()
+
+
+# ========================= Daftar project & Program per Cabang =========================
+
+_STATUS_ORDER = {"Tertunda": 0, "Berjalan": 1, "Belum Mulai": 2, "Selesai": 3}
+
+
+def _fmt_due(v) -> str:
+    d = _to_date_or_none(v)
+    return d.strftime("%d/%m/%Y") if d else "-"
+
+
+def render_project_list_table(df: pd.DataFrame, show_kategori: bool):
+    """Tabel ringkas semua project (selalu terlihat, tanpa perlu klik)."""
+    if df.empty:
+        return
+    d = df.assign(_o=df["Status"].map(_STATUS_ORDER).fillna(9)).sort_values(["_o", "Nama Project"])
+    th = "padding:8px 10px;text-align:left;font-size:0.78em;color:#6b7280;text-transform:uppercase;letter-spacing:.04em;border-bottom:2px solid #e5e7eb;white-space:nowrap;"
+    td = "padding:9px 10px;border-bottom:1px solid #f1f5f9;vertical-align:top;font-size:0.9em;"
+    heads = ["No", "Project"] + (["Kategori"] if show_kategori else []) + ["Cabang", "PIC", "Status", "Progress", "Due"]
+    rows_html = ""
+    for i, (_, r) in enumerate(d.iterrows(), 1):
+        color = _PROJECT_STATUS_COLORS.get(r["Status"], "#9ca3af")
+        pct = float(r.get("Progress (%)") or 0)
+        overdue = _project_is_overdue(r)
+        bar = (f'<div style="display:flex;align-items:center;gap:8px;min-width:120px;">'
+               f'<div style="flex:1;background:#f1f5f9;border-radius:6px;height:8px;overflow:hidden;">'
+               f'<div style="width:{pct:.0f}%;background:{color};height:100%;"></div></div>'
+               f'<b style="color:{color};font-size:0.9em;">{pct:.0f}%</b></div>')
+        cab = r.get("Cabang") or "-"
+        cells = [f'<td style="{td}color:#9ca3af;">{i}</td>',
+                 f'<td style="{td}font-weight:600;color:#111827;min-width:180px;">{r["Nama Project"]}</td>']
+        if show_kategori:
+            cells.append(f'<td style="{td}color:#374151;">{r.get("Kategori") or "-"}</td>')
+        cells += [f'<td style="{td}color:#374151;">{cab}</td>',
+                  f'<td style="{td}color:#374151;white-space:nowrap;">{r.get("PIC") or "-"}</td>',
+                  f'<td style="{td}white-space:nowrap;">{render_project_status_badge(r["Status"])}</td>',
+                  f'<td style="{td}">{bar}</td>',
+                  f'<td style="{td}white-space:nowrap;color:{"#dc2626" if overdue else "#374151"};">'
+                  f'{_fmt_due(r.get("Due Date"))}{" ⚠️" if overdue else ""}</td>']
+        rows_html += "<tr>" + "".join(cells) + "</tr>"
+    html = (f'<div style="overflow-x:auto;background:white;border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,0.08);'
+            f'border:1px solid #e5e7eb;"><table style="width:100%;border-collapse:collapse;">'
+            f'<thead><tr>{"".join(f"<th style={chr(34)}{th}{chr(34)}>{h}</th>" for h in heads)}</tr></thead>'
+            f'<tbody>{rows_html}</tbody></table></div>')
+    st.markdown(html, unsafe_allow_html=True)
+
+
+def _cabang_item_html(r) -> str:
+    color = _PROJECT_STATUS_COLORS.get(r["Status"], "#9ca3af")
+    pct = float(r.get("Progress (%)") or 0)
+    meta = f'{r["Status"]} · PIC: {r.get("PIC") or "-"} · Due: {_fmt_due(r.get("Due Date"))}'
+    return (f'<div style="padding:7px 0;border-top:1px solid #f1f5f9;">'
+            f'<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;">'
+            f'<span style="color:#111827;font-weight:600;font-size:0.9em;">'
+            f'<span style="color:{color};">●</span> {r["Nama Project"]}</span>'
+            f'<b style="color:{color};font-size:0.85em;white-space:nowrap;">{pct:.0f}%</b></div>'
+            f'<div style="background:#f1f5f9;border-radius:4px;height:5px;margin:5px 0 3px;overflow:hidden;">'
+            f'<div style="width:{pct:.0f}%;background:{color};height:100%;"></div></div>'
+            f'<div style="color:#6b7280;font-size:0.75em;">{meta}</div></div>')
+
+
+def render_program_per_cabang(df: pd.DataFrame, prefix: str):
+    """Kartu per cabang: program apa saja yang sedang jalan di cabang itu."""
+    st.markdown("###### 🏪 Program per Cabang")
+    c1, c2 = st.columns([2, 1])
+    with c2:
+        show_done = st.toggle("Tampilkan juga yang sudah selesai", value=False, key=f"{prefix}_cab_done")
+    with c1:
+        st.caption("Program yang sedang berjalan, tertunda, atau belum mulai di tiap cabang. "
+                   "Program untuk semua cabang ditampilkan terpisah di atas.")
+    d = df if show_done else df[df["Status"] != "Selesai"]
+    d = d.assign(_o=d["Status"].map(_STATUS_ORDER).fillna(9)).sort_values(["_o", "Nama Project"])
+    if d.empty:
+        st.info("Tidak ada program yang sedang berjalan.")
+        return
+    semua = d[d["Cabang"].apply(lambda v: _SEMUA_CABANG in _split_multi(v))]
+    if not semua.empty:
+        chips = "".join(
+            f'<span style="display:inline-block;background:white;border:1px solid #99f6e4;border-radius:999px;'
+            f'padding:3px 10px;margin:3px 4px 0 0;font-size:0.85em;">'
+            f'<span style="color:{_PROJECT_STATUS_COLORS.get(r["Status"], "#9ca3af")};">●</span> '
+            f'{r["Nama Project"]} <b>{float(r["Progress (%)"] or 0):.0f}%</b></span>'
+            for _, r in semua.iterrows())
+        st.markdown(f'<div style="background:#f0fdfa;border:1px solid #ccfbf1;border-radius:10px;padding:10px 14px;'
+                    f'margin-bottom:10px;"><b style="color:#0f766e;">🌐 Berlaku di semua cabang ({len(semua)})</b>'
+                    f'<div>{chips}</div></div>', unsafe_allow_html=True)
+
+    per_cab = []
+    for b in BRANCH_ORDER:
+        rows = d[d["Cabang"].apply(lambda v: b in _split_multi(v))]
+        if not rows.empty:
+            per_cab.append((b, rows))
+    kosong = [b for b in BRANCH_ORDER if b not in {x[0] for x in per_cab}]
+
+    n_col = 3
+    for i in range(0, len(per_cab), n_col):
+        cols = st.columns(n_col)
+        for col, (b, rows) in zip(cols, per_cab[i:i + n_col]):
+            with col:
+                items = "".join(_cabang_item_html(r) for _, r in rows.iterrows())
+                tambahan = (f'<div style="color:#0f766e;font-size:0.75em;margin-top:6px;">+ {len(semua)} program semua cabang</div>'
+                            if not semua.empty else "")
+                st.markdown(
+                    f'<div style="background:white;border-radius:10px;padding:12px 14px;margin-bottom:12px;'
+                    f'box-shadow:0 1px 3px rgba(0,0,0,0.08);border-top:4px solid #0f766e;">'
+                    f'<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;">'
+                    f'<b style="color:#0f766e;font-size:1.05em;">{b}</b>'
+                    f'<span style="color:#6b7280;font-size:0.8em;">{len(rows)} program</span></div>'
+                    f'{items}{tambahan}</div>',
+                    unsafe_allow_html=True,
+                )
+    if kosong:
+        st.caption(f"Belum ada program khusus{'' if show_done else ' yang berjalan'} di: " + ", ".join(kosong) +
+                   (" (tetap ikut program semua cabang)." if not semua.empty else "."))
 
 
 # ========================= PPTX/PDF export machinery =========================
@@ -4766,6 +4888,8 @@ with tab7:
             if not str(r.get("Nama Project") or "").strip():
                 continue
             st.markdown(render_project_progress_bar(r), unsafe_allow_html=True)
+        st.markdown("<br/>", unsafe_allow_html=True)
+        render_program_per_cabang(df_projects, "sm")
 
     st.markdown("<br/>", unsafe_allow_html=True)
     if not _GH_OK:
@@ -4950,6 +5074,7 @@ with tab8:
         if not df_view.empty:
             st.plotly_chart(_dm_project_donuts(df_view, dm_prev), use_container_width=True, key="dm_donut_projects")
 
+        render_program_per_cabang(df_dm, "dm")
         st.markdown("###### 📝 Catatan Review Minggu Ini")
         for _, r in df_view.iterrows():
             upd, ken, ren = r["Update Minggu Ini"].strip(), r["Kendala"].strip(), r["Rencana Minggu Depan"].strip()
