@@ -3564,7 +3564,7 @@ if _GH_OK:
 else:
     st.sidebar.error(f"⚠️ Backup GitHub TIDAK AKTIF\n\n{_GH_MSG}")
 
-st.sidebar.caption("Versi app: 28 Okt 2026 — walk-in Cimanggis mulai 17 Okt")
+st.sidebar.caption("Versi app: 1 Des 2026 — tanggal acuan otomatis ke data terakhir saat awal bulan")
 st.sidebar.markdown("## 📂 Upload Data")
 
 with st.sidebar.expander("📊 Data Omset (Faktur Penjualan)", expanded=False):
@@ -3773,6 +3773,20 @@ with filt_col1:
     # ter-update mengikuti sisa hari kuartal setiap hari dashboard dibuka -
     # tidak tergantung tanggal terakhir file Omset yang di-upload.
     default_date = date.today()
+    # Awal bulan baru (data bulan ini belum di-upload): pakai tanggal data
+    # terakhir supaya dashboard tidak menampilkan 0 semua.
+    try:
+        _last_dates = []
+        if not df_main.empty:
+            _last_dates.append(pd.to_datetime(df_main["Tanggal"]).max().date())
+        if not df_walkin.empty:
+            _last_dates.append(pd.to_datetime(df_walkin["Tanggal"]).max().date())
+        if _last_dates:
+            _last_data = max(_last_dates)
+            if (_last_data.year, _last_data.month) < (default_date.year, default_date.month):
+                default_date = _last_data
+    except Exception:
+        pass
     tanggal_acuan = st.date_input("📅 Tanggal Acuan", value=default_date)
 with filt_col2:
     selected_branches = st.multiselect("🏢 Filter Cabang", options=all_branches_available, default=all_branches_available)
