@@ -3436,6 +3436,166 @@ def render_project_progress_bar(row) -> str:
     )
 
 
+# ========================= Digital Marketing Project Tracker =========================
+# Dashboard project tim Digital Marketing untuk review MINGGUAN: apa saja yang
+# sedang dikerjakan dan progress-nya. Setiap kali daftar project disimpan,
+# snapshot progress minggu berjalan (Senin s/d Minggu) ikut dicatat ke
+# digital_marketing_weekly.csv, supaya review minggu depan bisa melihat
+# kenaikan progress per project dibanding minggu sebelumnya.
+
+_DM_PROJECTS_PATH = os.path.join(DATA_DIR, "projects", "digital_marketing_projects.csv")
+_DM_WEEKLY_PATH = os.path.join(DATA_DIR, "projects", "digital_marketing_weekly.csv")
+_DM_COLUMNS = ["Nama Project", "Kategori", "PIC", "Status", "Mulai", "Due Date", "Progress (%)",
+               "Update Minggu Ini", "Kendala", "Rencana Minggu Depan"]
+_DM_WEEKLY_COLUMNS = ["Minggu", "Nama Project", "Kategori", "PIC", "Status", "Progress (%)", "Update Minggu Ini"]
+_DM_KATEGORI_OPTIONS = ["Meta Ads", "Google Ads", "TikTok", "Konten Sosmed", "SEO / Website",
+                        "Google Maps / GMB", "Marketplace", "Event / Promo", "Lainnya"]
+_DM_TEXT_COLS = ["Kategori", "PIC", "Update Minggu Ini", "Kendala", "Rencana Minggu Depan"]
+
+
+def _week_start(d: date) -> date:
+    return d - timedelta(days=d.weekday())
+
+
+def _week_label(d) -> str:
+    d = pd.to_datetime(d).date()
+    end = d + timedelta(days=6)
+    return f"{d.strftime('%d %b')} – {end.strftime('%d %b %Y')}"
+
+
+def _dm_normalize(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    for c in _DM_COLUMNS:
+        if c not in df.columns:
+            df[c] = None
+    df = df[_DM_COLUMNS]
+    for c in ["Mulai", "Due Date"]:
+        df[c] = pd.to_datetime(df[c], errors="coerce").dt.date
+    df["Progress (%)"] = pd.to_numeric(df["Progress (%)"], errors="coerce").fillna(0).clip(0, 100)
+    df["Status"] = df["Status"].where(df["Status"].isin(_PROJECT_STATUS_OPTIONS), "Belum Mulai")
+    for c in _DM_TEXT_COLS:
+        df[c] = df[c].where(df[c].notna(), "").astype(str)
+    df = df[df["Nama Project"].notna() & (df["Nama Project"].astype(str).str.strip() != "")]
+    return df.reset_index(drop=True)
+
+
+def _dm_read_projects() -> pd.DataFrame:
+    if not os.path.exists(_DM_PROJECTS_PATH):
+        return pd.DataFrame(columns=_DM_COLUMNS)
+    try:
+        return _dm_normalize(pd.read_csv(_DM_PROJECTS_PATH))
+    except Exception:
+        return pd.DataFrame(columns=_DM_COLUMNS)
+
+
+def _dm_read_weekly() -> pd.DataFrame:
+    if not os.path.exists(_DM_WEEKLY_PATH):
+        return pd.DataFrame(columns=_DM_WEEKLY_COLUMNS)
+    try:
+        df = pd.read_csv(_DM_WEEKLY_PATH)
+    except Exception:
+        return pd.DataFrame(columns=_DM_WEEKLY_COLUMNS)
+    for c in _DM_WEEKLY_COLUMNS:
+        if c not in df.columns:
+            df[c] = None
+    df["Minggu"] = pd.to_datetime(df["Minggu"], errors="coerce").dt.date
+    df["Progress (%)"] = pd.to_numeric(df["Progress (%)"], errors="coerce").fillna(0)
+    return df[_DM_WEEKLY_COLUMNS].dropna(subset=["Minggu"])
+
+
+def _dm_upload(path: str):
+    if _GH_ENABLED:
+        try:
+            github_upload_file(f"data/projects/{os.path.basename(path)}", open(path, "rb").read())
+        except Exception:
+            pass
+
+
+def _dm_save_projects(df: pd.DataFrame, minggu: date = None):
+    """Simpan daftar project + catat snapshot progress minggu berjalan
+    (snapshot minggu yang sama ditimpa, jadi yang tersimpan selalu kondisi
+    terakhir di minggu itu)."""
+    os.makedirs(os.path.dirname(_DM_PROJECTS_PATH), exist_ok=True)
+    df = _dm_normalize(df)
+    df.to_csv(_DM_PROJECTS_PATH, index=False)
+    _dm_upload(_DM_PROJECTS_PATH)
+
+    minggu = minggu or _week_start(date.today())
+    snap = df[["Nama Project", "Kategori", "PIC", "Status", "Progress (%)", "Update Minggu Ini"]].copy()
+    snap.insert(0, "Minggu", minggu)
+    hist = _dm_read_weekly()
+    hist = hist[hist["Minggu"] != minggu]
+    pd.concat([hist, snap], ignore_index=True)[_DM_WEEKLY_COLUMNS].to_csv(_DM_WEEKLY_PATH, index=False)
+    _dm_upload(_DM_WEEKLY_PATH)
+
+
+def _dm_prev_progress(hist: pd.DataFrame, minggu: date) -> dict:
+    """Progress per project di snapshot TERAKHIR sebelum minggu ini."""
+    prev = hist[hist["Minggu"] < minggu]
+    if prev.empty:
+        return {}
+    last = prev[prev["Minggu"] == prev["Minggu"].max()]
+    return dict(zip(last["Nama Project"], last["Progress (%)"]))
+
+
+def _dm_donut(pct: float, color: str, center_text: str, height: int = 230, title: str = None):
+    pct = max(0.0, min(100.0, float(pct or 0)))
+    fig = go.Figure(go.Pie(
+        values=[pct, 100 - pct], hole=0.72, sort=False, direction="clockwise", rotation=0,
+        marker=dict(colors=[color, "#e5e7eb"], line=dict(width=0)),
+        textinfo="none", hoverinfo="skip", showlegend=False,
+        title=dict(text=center_text, position="middle center", font=dict(size=20, color="#111827")),
+    ))
+    fig.update_layout(height=height, margin=dict(t=36 if title else 8, b=8, l=8, r=8),
+                      title=dict(text=title, x=0.5, xanchor="center", font=dict(size=13)) if title else None,
+                      paper_bgcolor="rgba(0,0,0,0)")
+    return fig
+
+
+def _dm_project_donuts(df: pd.DataFrame, prev: dict, per_row: int = 4):
+    """Satu donut per project dalam satu figure (subplot), angka progress di
+    tengah dan perubahan dibanding minggu lalu di bawahnya."""
+    from plotly.subplots import make_subplots
+    import textwrap
+    n = len(df)
+    rows = max(1, -(-n // per_row))
+    names = []
+    for _, r in df.iterrows():
+        nm = str(r["Nama Project"])
+        nm = nm if len(nm) <= 48 else nm[:46] + "…"
+        names.append("<br>".join(textwrap.wrap(nm, 24)[:2]))
+    fig = make_subplots(rows=rows, cols=per_row, specs=[[{"type": "domain"}] * per_row for _ in range(rows)],
+                        subplot_titles=names + [""] * (rows * per_row - n), vertical_spacing=0.16 / rows * 2)
+    for i, (_, r) in enumerate(df.iterrows()):
+        pct = float(r["Progress (%)"])
+        color = _PROJECT_STATUS_COLORS.get(r["Status"], "#9ca3af")
+        nm = r["Nama Project"]
+        if nm in prev:
+            d = pct - float(prev[nm])
+            delta = f"{'▲' if d > 0 else '▼' if d < 0 else '='} {abs(d):.0f}%"
+        else:
+            delta = "baru"
+        fig.add_trace(go.Pie(
+            values=[pct, 100 - pct], hole=0.7, sort=False, direction="clockwise",
+            marker=dict(colors=[color, "#e5e7eb"], line=dict(width=0)),
+            textinfo="none", showlegend=False,
+            hovertemplate=f"{nm}<br>{r['Status']} · {pct:.0f}%<br>PIC: {r['PIC'] or '-'}<extra></extra>",
+            title=dict(text=f"<b>{pct:.0f}%</b><br><span style='font-size:11px;color:#6b7280'>{delta}</span>",
+                       position="middle center", font=dict(size=18, color="#111827")),
+        ), row=i // per_row + 1, col=i % per_row + 1)
+    fig.update_annotations(font=dict(size=12, color="#374151"))
+    fig.update_layout(height=250 * rows, margin=dict(t=60, b=10, l=10, r=10), paper_bgcolor="rgba(0,0,0,0)")
+    return fig
+
+
+def export_dm_excel(df: pd.DataFrame, hist: pd.DataFrame) -> bytes:
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        (df if not df.empty else pd.DataFrame(columns=_DM_COLUMNS)).to_excel(writer, index=False, sheet_name="Projects")
+        (hist if not hist.empty else pd.DataFrame(columns=_DM_WEEKLY_COLUMNS)).to_excel(writer, index=False, sheet_name="Riwayat Mingguan")
+    return buf.getvalue()
+
+
 # ========================= PPTX/PDF export machinery =========================
 
 def _pptx_add_title_slide(prs, title, subtitle=""):
@@ -3557,7 +3717,7 @@ with header_col1:
         st.markdown(f'<img src="data:image/png;base64,{LOGO_BASE64}" style="width:100%;max-width:110px;"/>', unsafe_allow_html=True)
 with header_col2:
     st.markdown("<h1 style='margin-bottom:0;color:#0f766e;'>Dashboard Omset MFlash</h1>", unsafe_allow_html=True)
-    st.markdown("<p style='color:#6b7280;margin-top:2px;'>Monitoring Omset, Iklan, Walk-in, 6 Pilar, Kontribusi Marketing & Project Sales & Marketing</p>", unsafe_allow_html=True)
+    st.markdown("<p style='color:#6b7280;margin-top:2px;'>Monitoring Omset, Iklan, Walk-in, 6 Pilar, Kontribusi Marketing, Project Sales & Marketing & Digital Marketing</p>", unsafe_allow_html=True)
 
 if _GH_OK:
     st.sidebar.success(f"☁️ Backup GitHub: {_GH_MSG}")
@@ -3829,8 +3989,9 @@ if not df_main.empty:
         build_upload_log(df_main)
         st.session_state["_last_log_sig"] = _main_sig
 
-tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
+tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
     "🏠 Ringkasan", "🏆 Scoreboard", "📢 Iklan", "🚶 Walk-in", "🧩 6 Pilar", "🤝 Kontribusi MC", "📈 Sales & Marketing",
+    "📱 Digital Marketing",
 ])
 
 with tab1:
@@ -4497,6 +4658,169 @@ with tab7:
         )])
         fig_proj.update_layout(height=320, margin=dict(t=30, b=10, l=10, r=10), title="Distribusi Status Project")
         st.plotly_chart(fig_proj, use_container_width=True, key="chart_project_status")
+
+with tab8:
+    st.subheader("📱 Digital Marketing — Review Project Mingguan")
+    _dm_today = date.today()
+    _dm_week = _week_start(_dm_today)
+    df_dm = _dm_read_projects()
+    dm_hist = _dm_read_weekly()
+    dm_prev = _dm_prev_progress(dm_hist, _dm_week)
+    st.caption(
+        f"Minggu review: **{_week_label(_dm_week)}**. Progress dibandingkan dengan review terakhir sebelum minggu ini. "
+        "Setiap kali daftar project disimpan, kondisi minggu ini otomatis tercatat di riwayat."
+    )
+
+    if df_dm.empty:
+        st.info(
+            "Belum ada project Digital Marketing. Isi tabel **Daftar Project** di bawah (nama project, kategori, PIC, "
+            "status, progress, update minggu ini), lalu klik 💾 Simpan. Donut progress akan muncul otomatis."
+        )
+    else:
+        aktif = df_dm[df_dm["Status"] != "Selesai"]
+        overdue_dm = df_dm.apply(_project_is_overdue, axis=1)
+        avg_prog = float(df_dm["Progress (%)"].mean())
+        prev_vals = [dm_prev[n] for n in df_dm["Nama Project"] if n in dm_prev]
+        prev_avg = float(pd.Series(prev_vals).mean()) if prev_vals else None
+        naik = int(sum(1 for _, r in df_dm.iterrows()
+                       if r["Nama Project"] in dm_prev and r["Progress (%)"] > dm_prev[r["Nama Project"]]))
+        stagnan = int(sum(1 for _, r in aktif.iterrows()
+                          if r["Nama Project"] in dm_prev and r["Progress (%)"] <= dm_prev[r["Nama Project"]]))
+
+        kcols = st.columns(5)
+        kspecs = [
+            ("Total Project", len(df_dm), "#2563eb", f"{len(aktif)} masih aktif"),
+            ("Selesai", int((df_dm['Status'] == 'Selesai').sum()), "#16a34a", ""),
+            ("Progress naik", naik, "#0891b2", "vs review terakhir" if dm_prev else "belum ada review sebelumnya"),
+            ("Tidak bergerak", stagnan, "#d97706", "project aktif, progress sama/turun" if dm_prev else ""),
+            ("Terlambat", int(overdue_dm.sum()), "#dc2626", "lewat due date, belum selesai"),
+        ]
+        for col, (label, val, color, sub) in zip(kcols, kspecs):
+            with col:
+                st.markdown(
+                    f'<div style="background:white;border-radius:12px;padding:14px 16px;border-left:5px solid {color};'
+                    f'box-shadow:0 1px 3px rgba(0,0,0,0.1);min-height:96px;">'
+                    f'<div style="color:#6b7280;font-size:0.82em;font-weight:600;">{label}</div>'
+                    f'<div style="color:{color};font-size:1.8em;font-weight:800;line-height:1.2;">{val}</div>'
+                    f'<div style="color:#9ca3af;font-size:0.75em;">{sub}</div></div>',
+                    unsafe_allow_html=True,
+                )
+
+        st.markdown("<br/>", unsafe_allow_html=True)
+        dcol1, dcol2 = st.columns(2)
+        with dcol1:
+            delta_txt = ""
+            if prev_avg is not None:
+                d = avg_prog - prev_avg
+                delta_txt = f"<br><span style='font-size:12px;color:#6b7280'>{'▲' if d >= 0 else '▼'} {abs(d):.1f}% vs review lalu</span>"
+            st.plotly_chart(
+                _dm_donut(avg_prog, "#0f766e", f"<b>{avg_prog:.0f}%</b>{delta_txt}", height=300,
+                          title="Progress rata-rata semua project"),
+                use_container_width=True, key="dm_donut_overall",
+            )
+        with dcol2:
+            sc = df_dm["Status"].value_counts().reindex(_PROJECT_STATUS_OPTIONS).fillna(0)
+            fig_st = go.Figure(go.Pie(
+                labels=sc.index, values=sc.values, hole=0.6, sort=False,
+                marker=dict(colors=[_PROJECT_STATUS_COLORS[s] for s in sc.index]),
+                textinfo="value", hovertemplate="%{label}: %{value} project<extra></extra>",
+                title=dict(text=f"<b>{len(df_dm)}</b><br><span style='font-size:12px;color:#6b7280'>project</span>",
+                           position="middle center", font=dict(size=20)),
+            ))
+            fig_st.update_layout(height=300, margin=dict(t=36, b=8, l=8, r=8), paper_bgcolor="rgba(0,0,0,0)",
+                                 title=dict(text="Status project", x=0.5, xanchor="center", font=dict(size=13)),
+                                 legend=dict(orientation="h", y=-0.05, x=0.5, xanchor="center"))
+            st.plotly_chart(fig_st, use_container_width=True, key="dm_donut_status")
+
+        st.markdown("###### 🍩 Progress per Project")
+        st.caption("Angka di tengah = progress saat ini. Di bawahnya perubahan dibanding review terakhir. "
+                   "Warna: biru = berjalan, hijau = selesai, merah = tertunda, abu-abu = belum mulai.")
+        f_kat = st.multiselect("Filter kategori", options=sorted(df_dm["Kategori"].replace("", "Lainnya").unique()),
+                               key="dm_filter_kat", placeholder="Semua kategori")
+        df_view = df_dm if not f_kat else df_dm[df_dm["Kategori"].replace("", "Lainnya").isin(f_kat)]
+        order = {"Tertunda": 0, "Berjalan": 1, "Belum Mulai": 2, "Selesai": 3}
+        df_view = df_view.assign(_o=df_view["Status"].map(order)).sort_values(["_o", "Progress (%)"]).drop(columns="_o")
+        if not df_view.empty:
+            st.plotly_chart(_dm_project_donuts(df_view, dm_prev), use_container_width=True, key="dm_donut_projects")
+
+        st.markdown("###### 📝 Catatan Review Minggu Ini")
+        for _, r in df_view.iterrows():
+            upd, ken, ren = r["Update Minggu Ini"].strip(), r["Kendala"].strip(), r["Rencana Minggu Depan"].strip()
+            if not (upd or ken or ren):
+                continue
+            color = _PROJECT_STATUS_COLORS.get(r["Status"], "#9ca3af")
+            due = pd.to_datetime(r["Due Date"]).strftime("%d/%m/%Y") if pd.notna(r["Due Date"]) else "-"
+            body = ""
+            if upd:
+                body += f"<div style='margin-top:4px;'><b style='color:#1d4ed8;'>✅ Update:</b> {upd}</div>"
+            if ken:
+                body += f"<div style='margin-top:2px;'><b style='color:#b91c1c;'>⚠️ Kendala:</b> {ken}</div>"
+            if ren:
+                body += f"<div style='margin-top:2px;'><b style='color:#0f766e;'>🎯 Minggu depan:</b> {ren}</div>"
+            st.markdown(
+                f'<div style="background:white;border-radius:10px;padding:12px 16px;margin-bottom:8px;'
+                f'box-shadow:0 1px 3px rgba(0,0,0,0.08);border-left:4px solid {color};">'
+                f'<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">'
+                f'<b style="color:#111827;">{r["Nama Project"]}</b>'
+                f'<span style="color:#6b7280;font-size:0.85em;">{r["Kategori"] or "-"} · PIC: {r["PIC"] or "-"} · Due: {due} · '
+                f'<b style="color:{color};">{r["Progress (%)"]:.0f}%</b> {render_project_status_badge(r["Status"])}</span>'
+                f'</div>{body}</div>',
+                unsafe_allow_html=True,
+            )
+
+    st.markdown("<br/>", unsafe_allow_html=True)
+    st.markdown("###### Daftar Project")
+    st.caption(
+        "Tambah, edit, atau hapus baris langsung di tabel, lalu klik 💾 Simpan. Saat review mingguan, perbarui "
+        "kolom Progress, Status, Update Minggu Ini, Kendala, dan Rencana Minggu Depan untuk tiap project."
+    )
+    with st.form("dm_project_form", clear_on_submit=False):
+        dm_edited = st.data_editor(
+            df_dm, num_rows="dynamic", use_container_width=True, key="dm_projects_editor",
+            column_config={
+                "Nama Project": st.column_config.TextColumn("Nama Project", required=True, width="medium"),
+                "Kategori": st.column_config.SelectboxColumn("Kategori", options=_DM_KATEGORI_OPTIONS, width="small"),
+                "PIC": st.column_config.TextColumn("PIC", width="small"),
+                "Status": st.column_config.SelectboxColumn("Status", options=_PROJECT_STATUS_OPTIONS, required=True,
+                                                           default="Belum Mulai", width="small"),
+                "Mulai": st.column_config.DateColumn("Mulai", format="DD/MM/YYYY", width="small"),
+                "Due Date": st.column_config.DateColumn("Due Date", format="DD/MM/YYYY", width="small"),
+                "Progress (%)": st.column_config.NumberColumn("Progress (%)", min_value=0, max_value=100, step=5,
+                                                              format="%d%%", default=0, width="small"),
+                "Update Minggu Ini": st.column_config.TextColumn("Update Minggu Ini", width="large"),
+                "Kendala": st.column_config.TextColumn("Kendala", width="medium"),
+                "Rencana Minggu Depan": st.column_config.TextColumn("Rencana Minggu Depan", width="medium"),
+            },
+        )
+        dm_submitted = st.form_submit_button("💾 Simpan & Catat Review Minggu Ini")
+    if dm_submitted:
+        _dm_save_projects(dm_edited, _dm_week)
+        st.success(f"Tersimpan. Review minggu {_week_label(_dm_week)} sudah tercatat di riwayat.")
+        st.rerun()
+
+    if not dm_hist.empty:
+        st.markdown("<br/>", unsafe_allow_html=True)
+        st.markdown("###### 📅 Riwayat Progress Mingguan")
+        weeks = sorted(dm_hist["Minggu"].unique())[-8:]
+        piv = (dm_hist[dm_hist["Minggu"].isin(weeks)]
+               .pivot_table(index="Nama Project", columns="Minggu", values="Progress (%)", aggfunc="last"))
+        piv.columns = [pd.to_datetime(c).strftime("%d %b") for c in piv.columns]
+        st.caption("Progress (%) tiap project pada setiap review (kolom = Senin minggu review, maksimal 8 minggu terakhir).")
+        st.dataframe(piv.style.format("{:.0f}%", na_rep="–").background_gradient(cmap="Greens", vmin=0, vmax=100),
+                     use_container_width=True)
+        avg_w = dm_hist.groupby("Minggu")["Progress (%)"].mean().reindex(weeks)
+        fig_tr = go.Figure(go.Scatter(x=[pd.to_datetime(w).strftime("%d %b") for w in weeks], y=avg_w.values,
+                                      mode="lines+markers+text", text=[f"{v:.0f}%" for v in avg_w.values],
+                                      textposition="top center", line=dict(color="#0f766e", width=3)))
+        fig_tr.update_layout(height=260, margin=dict(t=30, b=20, l=20, r=20), yaxis=dict(range=[0, 105], ticksuffix="%"),
+                             title=dict(text="Progress rata-rata per minggu", font=dict(size=13)))
+        st.plotly_chart(fig_tr, use_container_width=True, key="dm_trend")
+
+    st.download_button(
+        "⬇️ Download Project & Riwayat (Excel)", data=export_dm_excel(df_dm, dm_hist),
+        file_name=f"digital_marketing_project_{_dm_today.isoformat()}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dm_dl_excel",
+    )
 
 st.markdown("---")
 st.subheader("📦 Export Laporan Lengkap")
