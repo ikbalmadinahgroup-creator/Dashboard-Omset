@@ -3283,7 +3283,23 @@ def compute_corp_hari_ini(df_corp: pd.DataFrame, tanggal_acuan: date):
 # ========================= Sales & Marketing Project Tracker =========================
 
 _PROJECTS_PATH = os.path.join(DATA_DIR, "projects", "sales_marketing_projects.csv")
-_PROJECTS_COLUMNS = ["Nama Project", "Status", "Due Date", "PIC", "Progress (%)", "Kendala", "Catatan", "Action Plan"]
+_PROJECTS_COLUMNS = ["Nama Project", "Status", "Due Date", "PIC", "Cabang", "Progress (%)", "Kendala", "Catatan", "Action Plan"]
+_SEMUA_CABANG = "Semua Cabang"
+
+
+def _split_multi(v) -> list:
+    """Nilai multi-pilihan disimpan sebagai teks dipisah koma (mis. 'Meta Ads, Google Ads')."""
+    if v is None or (isinstance(v, float) and pd.isna(v)):
+        return []
+    return [x.strip() for x in str(v).split(",") if x.strip()]
+
+
+def _join_multi(items) -> str:
+    items = [str(x).strip() for x in (items or []) if str(x).strip()]
+    if _SEMUA_CABANG in items:
+        return _SEMUA_CABANG
+    return ", ".join(dict.fromkeys(items))
+
 _PROJECT_STATUS_OPTIONS = ["Belum Mulai", "Berjalan", "Selesai", "Tertunda"]
 _PROJECT_STATUS_COLORS = {
     "Belum Mulai": "#9ca3af", "Berjalan": "#2563eb", "Selesai": "#16a34a", "Tertunda": "#dc2626",
@@ -3305,7 +3321,7 @@ def _read_projects() -> pd.DataFrame:
         df["Due Date"] = pd.to_datetime(df["Due Date"], errors="coerce").dt.date
     if "Progress (%)" in df.columns:
         df["Progress (%)"] = pd.to_numeric(df["Progress (%)"], errors="coerce").fillna(0).clip(0, 100)
-    for c in ["PIC", "Kendala", "Catatan", "Action Plan"]:
+    for c in ["PIC", "Cabang", "Kendala", "Catatan", "Action Plan"]:
         if c in df.columns:
             df[c] = df[c].where(df[c].notna(), "")
     return df.reset_index(drop=True)
@@ -3414,7 +3430,7 @@ def render_project_progress_bar(row) -> str:
     header_html = (
         f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;">'
         f'<b style="color:#111827;">{nama}</b>'
-        f'<span style="color:#6b7280;font-size:0.85em;">PIC: {pic} · Due: {due_str}</span>'
+        f'<span style="color:#6b7280;font-size:0.85em;">PIC: {pic} · Cabang: {row.get("Cabang") or "-"} · Due: {due_str}</span>'
         f'</div>'
     )
     track_html = (
@@ -3445,12 +3461,12 @@ def render_project_progress_bar(row) -> str:
 
 _DM_PROJECTS_PATH = os.path.join(DATA_DIR, "projects", "digital_marketing_projects.csv")
 _DM_WEEKLY_PATH = os.path.join(DATA_DIR, "projects", "digital_marketing_weekly.csv")
-_DM_COLUMNS = ["Nama Project", "Kategori", "PIC", "Status", "Mulai", "Due Date", "Progress (%)",
+_DM_COLUMNS = ["Nama Project", "Kategori", "Cabang", "PIC", "Status", "Mulai", "Due Date", "Progress (%)",
                "Update Minggu Ini", "Kendala", "Rencana Minggu Depan"]
-_DM_WEEKLY_COLUMNS = ["Minggu", "Nama Project", "Kategori", "PIC", "Status", "Progress (%)", "Update Minggu Ini"]
+_DM_WEEKLY_COLUMNS = ["Minggu", "Nama Project", "Kategori", "Cabang", "PIC", "Status", "Progress (%)", "Update Minggu Ini"]
 _DM_KATEGORI_OPTIONS = ["Meta Ads", "Google Ads", "TikTok", "Konten Sosmed", "SEO / Website",
                         "Google Maps / GMB", "Marketplace", "Event / Promo", "Lainnya"]
-_DM_TEXT_COLS = ["Kategori", "PIC", "Update Minggu Ini", "Kendala", "Rencana Minggu Depan"]
+_DM_TEXT_COLS = ["Kategori", "Cabang", "PIC", "Update Minggu Ini", "Kendala", "Rencana Minggu Depan"]
 
 
 def _week_start(d: date) -> date:
@@ -3521,7 +3537,7 @@ def _dm_save_projects(df: pd.DataFrame, minggu: date = None):
     _dm_upload(_DM_PROJECTS_PATH)
 
     minggu = minggu or _week_start(date.today())
-    snap = df[["Nama Project", "Kategori", "PIC", "Status", "Progress (%)", "Update Minggu Ini"]].copy()
+    snap = df[["Nama Project", "Kategori", "Cabang", "PIC", "Status", "Progress (%)", "Update Minggu Ini"]].copy()
     snap.insert(0, "Minggu", minggu)
     hist = _dm_read_weekly()
     hist = hist[hist["Minggu"] != minggu]
@@ -3579,7 +3595,7 @@ def _dm_project_donuts(df: pd.DataFrame, prev: dict, per_row: int = 4):
             values=[pct, 100 - pct], hole=0.7, sort=False, direction="clockwise",
             marker=dict(colors=[color, "#e5e7eb"], line=dict(width=0)),
             textinfo="none", showlegend=False,
-            hovertemplate=f"{nm}<br>{r['Status']} · {pct:.0f}%<br>PIC: {r['PIC'] or '-'}<extra></extra>",
+            hovertemplate=f"{nm}<br>{r['Status']} · {pct:.0f}%<br>PIC: {r['PIC'] or '-'}<br>Kategori: {r['Kategori'] or '-'}<br>Cabang: {r['Cabang'] or '-'}<extra></extra>",
             title=dict(text=f"<b>{pct:.0f}%</b><br><span style='font-size:11px;color:#6b7280'>{delta}</span>",
                        position="middle center", font=dict(size=18, color="#111827")),
         ), row=i // per_row + 1, col=i % per_row + 1)
@@ -3605,6 +3621,7 @@ def export_dm_excel(df: pd.DataFrame, hist: pd.DataFrame) -> bytes:
 _SM_FORM_SPEC = [
     dict(col="Nama Project", kind="text", label="Nama project", ph="mis. Program SMK x MFlash"),
     dict(col="PIC", kind="text", label="PIC (penanggung jawab)", ph="mis. Ikbal"),
+    dict(col="Cabang", kind="multi", label="Cabang (boleh lebih dari satu)", options=None, ph="Pilih cabang"),
     dict(col="Status", kind="status", label="Status"),
     dict(col="Due Date", kind="date", label="Target selesai (due date)"),
     dict(col="Progress (%)", kind="progress", label="Progress"),
@@ -3616,7 +3633,9 @@ _SM_FORM_SPEC = [
 _DM_FORM_SPEC = [
     dict(col="Nama Project", kind="text", label="Nama project", ph="mis. Iklan Meta Ads servis LCD"),
     dict(col="PIC", kind="text", label="PIC (penanggung jawab)", ph="mis. Billy"),
-    dict(col="Kategori", kind="select", label="Kategori", options=_DM_KATEGORI_OPTIONS),
+    dict(col="Kategori", kind="multi", label="Kategori (boleh lebih dari satu)", options=_DM_KATEGORI_OPTIONS,
+         ph="Pilih satu atau beberapa kategori"),
+    dict(col="Cabang", kind="multi", label="Cabang (boleh lebih dari satu)", options=None, ph="Pilih cabang"),
     dict(col="Status", kind="status", label="Status"),
     dict(col="Mulai", kind="date", label="Tanggal mulai"),
     dict(col="Due Date", kind="date", label="Target selesai (due date)"),
@@ -3650,6 +3669,16 @@ def _project_form_fields(spec, key: str, row: dict = None) -> dict:
     nama_f = next(f for f in spec if f["col"] == "Nama Project")
     vals["Nama Project"] = st.text_input(nama_f["label"], value=str(row.get("Nama Project") or ""),
                                          placeholder=nama_f.get("ph", ""), key=f"{key}_nama")
+    multis = [f for f in spec if f["kind"] == "multi"]
+    mcols = st.columns(len(multis)) if multis else []
+    for c, f in zip(mcols, multis):
+        with c:
+            opts = f["options"] or ([_SEMUA_CABANG] + list(BRANCH_ORDER))
+            cur = [x for x in _split_multi(row.get(f["col"]))]
+            opts = opts + [x for x in cur if x not in opts]
+            vals[f["col"]] = _join_multi(st.multiselect(
+                f["label"], opts, default=cur, placeholder=f.get("ph", "Pilih"), key=f"{key}_{f['col']}",
+                help="Pilih 'Semua Cabang' kalau project berlaku untuk seluruh cabang." if f["col"] == "Cabang" else None))
     cols = st.columns(2)
     for i, f in enumerate(short):
         with cols[i % 2]:
@@ -4791,6 +4820,8 @@ with tab7:
                     ),
                     "Due Date": st.column_config.DateColumn("Due Date", format="DD/MM/YYYY", width="small"),
                     "PIC": st.column_config.TextColumn("PIC", width="small"),
+                    "Cabang": st.column_config.TextColumn("Cabang", width="small",
+                                                          help="Pisahkan dengan koma, atau tulis Semua Cabang"),
                     "Progress (%)": st.column_config.ProgressColumn(
                         "Progress (%)", min_value=0, max_value=100, format="%d%%", width="small"
                     ),
@@ -4900,9 +4931,20 @@ with tab8:
         st.markdown("###### 🍩 Progress per Project")
         st.caption("Angka di tengah = progress saat ini. Di bawahnya perubahan dibanding review terakhir. "
                    "Warna: biru = berjalan, hijau = selesai, merah = tertunda, abu-abu = belum mulai.")
-        f_kat = st.multiselect("Filter kategori", options=sorted(df_dm["Kategori"].replace("", "Lainnya").unique()),
-                               key="dm_filter_kat", placeholder="Semua kategori")
-        df_view = df_dm if not f_kat else df_dm[df_dm["Kategori"].replace("", "Lainnya").isin(f_kat)]
+        fc1, fc2 = st.columns(2)
+        with fc1:
+            kat_opts = sorted({k for v in df_dm["Kategori"] for k in (_split_multi(v) or ["Lainnya"])})
+            f_kat = st.multiselect("Filter kategori", options=kat_opts, key="dm_filter_kat", placeholder="Semua kategori")
+        with fc2:
+            cab_opts = [b for b in BRANCH_ORDER if any(b in _split_multi(v) for v in df_dm["Cabang"])]
+            f_cab = st.multiselect("Filter cabang", options=cab_opts, key="dm_filter_cab", placeholder="Semua cabang",
+                                   help="Project 'Semua Cabang' selalu ikut tampil.")
+        df_view = df_dm
+        if f_kat:
+            df_view = df_view[df_view["Kategori"].apply(lambda v: bool(set(_split_multi(v) or ["Lainnya"]) & set(f_kat)))]
+        if f_cab:
+            df_view = df_view[df_view["Cabang"].apply(
+                lambda v: _SEMUA_CABANG in _split_multi(v) or bool(set(_split_multi(v)) & set(f_cab)))]
         order = {"Tertunda": 0, "Berjalan": 1, "Belum Mulai": 2, "Selesai": 3}
         df_view = df_view.assign(_o=df_view["Status"].map(order)).sort_values(["_o", "Progress (%)"]).drop(columns="_o")
         if not df_view.empty:
@@ -4927,7 +4969,7 @@ with tab8:
                 f'box-shadow:0 1px 3px rgba(0,0,0,0.08);border-left:4px solid {color};">'
                 f'<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">'
                 f'<b style="color:#111827;">{r["Nama Project"]}</b>'
-                f'<span style="color:#6b7280;font-size:0.85em;">{r["Kategori"] or "-"} · PIC: {r["PIC"] or "-"} · Due: {due} · '
+                f'<span style="color:#6b7280;font-size:0.85em;">{r["Kategori"] or "-"} · Cabang: {r["Cabang"] or "-"} · PIC: {r["PIC"] or "-"} · Due: {due} · '
                 f'<b style="color:{color};">{r["Progress (%)"]:.0f}%</b> {render_project_status_badge(r["Status"])}</span>'
                 f'</div>{body}</div>',
                 unsafe_allow_html=True,
@@ -4946,8 +4988,11 @@ with tab8:
                 df_dm, num_rows="dynamic", use_container_width=True, key="dm_projects_editor",
                 column_config={
                     "Nama Project": st.column_config.TextColumn("Nama Project", required=True, width="medium"),
-                    "Kategori": st.column_config.SelectboxColumn("Kategori", options=_DM_KATEGORI_OPTIONS, width="small"),
+                    "Kategori": st.column_config.TextColumn("Kategori", width="small",
+                                                            help="Boleh lebih dari satu, pisahkan dengan koma"),
                     "PIC": st.column_config.TextColumn("PIC", width="small"),
+                    "Cabang": st.column_config.TextColumn("Cabang", width="small",
+                                                          help="Pisahkan dengan koma, atau tulis Semua Cabang"),
                     "Status": st.column_config.SelectboxColumn("Status", options=_PROJECT_STATUS_OPTIONS, required=True,
                                                                default="Belum Mulai", width="small"),
                     "Mulai": st.column_config.DateColumn("Mulai", format="DD/MM/YYYY", width="small"),
