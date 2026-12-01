@@ -3363,9 +3363,9 @@ def import_projects_excel(file_obj) -> pd.DataFrame:
 def _project_is_overdue(row) -> bool:
     dd = row.get("Due Date")
     status = str(row.get("Status") or "")
-    if dd is None or (isinstance(dd, float) and pd.isna(dd)):
-        return False
     try:
+        if dd is None or pd.isna(dd):
+            return False
         dd = pd.to_datetime(dd).date()
     except Exception:
         return False
@@ -3594,6 +3594,169 @@ def export_dm_excel(df: pd.DataFrame, hist: pd.DataFrame) -> bytes:
         (df if not df.empty else pd.DataFrame(columns=_DM_COLUMNS)).to_excel(writer, index=False, sheet_name="Projects")
         (hist if not hist.empty else pd.DataFrame(columns=_DM_WEEKLY_COLUMNS)).to_excel(writer, index=False, sheet_name="Riwayat Mingguan")
     return buf.getvalue()
+
+
+# ========================= Input project yang ramah (formulir) =========================
+# Dipakai tab Sales & Marketing dan Digital Marketing. Menggantikan input lewat
+# tabel lebar (data_editor) sebagai cara utama: formulir Tambah Project dan
+# formulir Update per project (slider progress, dropdown, kalender), supaya
+# mudah diisi termasuk dari HP. Tabel tetap ada untuk edit massal.
+
+_SM_FORM_SPEC = [
+    dict(col="Nama Project", kind="text", label="Nama project", ph="mis. Program SMK x MFlash"),
+    dict(col="PIC", kind="text", label="PIC (penanggung jawab)", ph="mis. Ikbal"),
+    dict(col="Status", kind="status", label="Status"),
+    dict(col="Due Date", kind="date", label="Target selesai (due date)"),
+    dict(col="Progress (%)", kind="progress", label="Progress"),
+    dict(col="Kendala", kind="area", label="⚠️ Kendala", ph="Hambatan yang sedang dihadapi (boleh kosong)"),
+    dict(col="Catatan", kind="area", label="📝 Catatan", ph="Info tambahan (boleh kosong)"),
+    dict(col="Action Plan", kind="area", label="🎯 Action plan", ph="Langkah berikutnya (boleh kosong)"),
+]
+
+_DM_FORM_SPEC = [
+    dict(col="Nama Project", kind="text", label="Nama project", ph="mis. Iklan Meta Ads servis LCD"),
+    dict(col="PIC", kind="text", label="PIC (penanggung jawab)", ph="mis. Billy"),
+    dict(col="Kategori", kind="select", label="Kategori", options=_DM_KATEGORI_OPTIONS),
+    dict(col="Status", kind="status", label="Status"),
+    dict(col="Mulai", kind="date", label="Tanggal mulai"),
+    dict(col="Due Date", kind="date", label="Target selesai (due date)"),
+    dict(col="Progress (%)", kind="progress", label="Progress"),
+    dict(col="Update Minggu Ini", kind="area", label="✅ Update minggu ini", ph="Apa yang sudah dikerjakan minggu ini"),
+    dict(col="Kendala", kind="area", label="⚠️ Kendala", ph="Hambatan yang sedang dihadapi (boleh kosong)"),
+    dict(col="Rencana Minggu Depan", kind="area", label="🎯 Rencana minggu depan", ph="Target minggu depan"),
+]
+
+
+def _proj_key(prefix: str, nama: str, idx) -> str:
+    return f"{prefix}_{idx}_{hashlib.md5(str(nama).encode()).hexdigest()[:8]}"
+
+
+def _to_date_or_none(v):
+    try:
+        if v is None or pd.isna(v):
+            return None
+        d = pd.to_datetime(v)
+        return None if pd.isna(d) else d.date()
+    except Exception:
+        return None
+
+
+def _project_form_fields(spec, key: str, row: dict = None) -> dict:
+    """Render isian formulir (di dalam st.form). row = nilai awal (untuk update)."""
+    row = row or {}
+    vals = {}
+    short = [f for f in spec if f["kind"] in ("text", "select", "date", "status") and f["col"] != "Nama Project"]
+    areas = [f for f in spec if f["kind"] == "area"]
+    nama_f = next(f for f in spec if f["col"] == "Nama Project")
+    vals["Nama Project"] = st.text_input(nama_f["label"], value=str(row.get("Nama Project") or ""),
+                                         placeholder=nama_f.get("ph", ""), key=f"{key}_nama")
+    cols = st.columns(2)
+    for i, f in enumerate(short):
+        with cols[i % 2]:
+            k = f"{key}_{f['col']}"
+            cur = row.get(f["col"])
+            if f["kind"] == "text":
+                vals[f["col"]] = st.text_input(f["label"], value=str(cur or ""), placeholder=f.get("ph", ""), key=k)
+            elif f["kind"] == "select":
+                opts = f["options"]
+                vals[f["col"]] = st.selectbox(f["label"], opts, index=opts.index(cur) if cur in opts else None,
+                                              placeholder="Pilih kategori", key=k)
+            elif f["kind"] == "status":
+                vals[f["col"]] = st.selectbox(
+                    f["label"], _PROJECT_STATUS_OPTIONS,
+                    index=_PROJECT_STATUS_OPTIONS.index(cur) if cur in _PROJECT_STATUS_OPTIONS else 0, key=k)
+            elif f["kind"] == "date":
+                vals[f["col"]] = st.date_input(f["label"], value=_to_date_or_none(cur), format="DD/MM/YYYY", key=k)
+    for f in spec:
+        if f["kind"] == "progress":
+            try:
+                cur = int(round(float(row.get(f["col"]) or 0) / 5) * 5)
+            except (TypeError, ValueError):
+                cur = 0
+            vals[f["col"]] = st.slider(f"{f['label']} (%)", 0, 100, value=cur, step=5, key=f"{key}_prog",
+                                       help="Geser ke 100% kalau sudah selesai. Status otomatis jadi Selesai.")
+    acols = st.columns(len(areas)) if areas else []
+    for c, f in zip(acols, areas):
+        with c:
+            vals[f["col"]] = st.text_area(f["label"], value=str(row.get(f["col"]) or ""),
+                                          placeholder=f.get("ph", ""), height=90, key=f"{key}_{f['col']}")
+    return vals
+
+
+def _clean_project_vals(vals: dict) -> dict:
+    vals = dict(vals)
+    vals["Nama Project"] = str(vals.get("Nama Project") or "").strip()
+    p = float(vals.get("Progress (%)") or 0)
+    # Sinkronkan status & progress supaya tidak saling bertentangan.
+    if vals.get("Status") == "Selesai":
+        vals["Progress (%)"] = 100
+    elif p >= 100:
+        vals["Status"] = "Selesai"
+    elif p > 0 and vals.get("Status") == "Belum Mulai":
+        vals["Status"] = "Berjalan"
+    return vals
+
+
+def render_project_inputs(prefix: str, df: pd.DataFrame, spec, save_fn, columns):
+    """Formulir Tambah Project + Update per project. save_fn(df_baru) menyimpan."""
+    st.markdown("###### ✍️ Input & Update Project")
+
+    with st.expander("➕ Tambah project baru", expanded=df.empty):
+        with st.form(f"{prefix}_add_form", clear_on_submit=True):
+            vals = _project_form_fields(spec, f"{prefix}_add")
+            add = st.form_submit_button("➕ Tambah Project", type="primary")
+        if add:
+            vals = _clean_project_vals(vals)
+            if not vals["Nama Project"]:
+                st.error("Nama project wajib diisi. Isi nama project lalu klik Tambah lagi.")
+            elif vals["Nama Project"].lower() in df["Nama Project"].astype(str).str.lower().str.strip().tolist():
+                st.error("Project dengan nama itu sudah ada. Pakai bagian Update di bawah untuk mengubahnya.")
+            else:
+                new = pd.concat([df, pd.DataFrame([{c: vals.get(c) for c in columns}])], ignore_index=True)
+                save_fn(new)
+                st.success(f"Project \"{vals['Nama Project']}\" ditambahkan.")
+                st.rerun()
+
+    if df.empty:
+        return
+    st.caption("Klik nama project untuk update progress, status, dan catatannya.")
+    order = {"Tertunda": 0, "Berjalan": 1, "Belum Mulai": 2, "Selesai": 3}
+    for idx in sorted(df.index, key=lambda i: (order.get(df.at[i, "Status"], 9), str(df.at[i, "Nama Project"]))):
+        r = df.loc[idx].to_dict()
+        icon = {"Selesai": "🟢", "Berjalan": "🔵", "Tertunda": "🔴"}.get(r["Status"], "⚪")
+        title = f"{icon} {r['Nama Project']} — {float(r.get('Progress (%)') or 0):.0f}% · {r['Status']}"
+        if r.get("PIC"):
+            title += f" · {r['PIC']}"
+        with st.expander(title):
+            key = _proj_key(prefix, r["Nama Project"], idx)
+            with st.form(f"{key}_form"):
+                vals = _project_form_fields(spec, key, r)
+                b1, b2, b3 = st.columns([1, 1, 2])
+                with b1:
+                    save = st.form_submit_button("💾 Simpan", type="primary")
+                with b3:
+                    yakin = st.checkbox("Saya yakin ingin menghapus project ini", key=f"{key}_yakin")
+                with b2:
+                    hapus = st.form_submit_button("🗑️ Hapus")
+            if save:
+                vals = _clean_project_vals(vals)
+                if not vals["Nama Project"]:
+                    st.error("Nama project tidak boleh kosong.")
+                else:
+                    new = df.copy()
+                    for c in columns:
+                        if c in vals:
+                            new.at[idx, c] = vals[c]
+                    save_fn(new)
+                    st.success("Perubahan disimpan.")
+                    st.rerun()
+            if hapus:
+                if not yakin:
+                    st.warning("Centang \"Saya yakin ingin menghapus\" dulu, lalu klik Hapus lagi.")
+                else:
+                    save_fn(df.drop(index=idx).reset_index(drop=True))
+                    st.success(f"Project \"{r['Nama Project']}\" dihapus.")
+                    st.rerun()
 
 
 # ========================= PPTX/PDF export machinery =========================
@@ -4605,47 +4768,49 @@ with tab7:
                 st.error(f"Gagal membaca file backup: {e}")
 
     st.markdown("<br/>", unsafe_allow_html=True)
-    st.markdown("###### Daftar Project")
-    st.caption(
-        "Tambah, edit, atau hapus baris langsung di tabel, lalu klik 💾 Simpan Perubahan. "
-        "Mengetik/memilih di dalam tabel TIDAK akan me-refresh dashboard — perubahan baru diproses "
-        "sekali saat tombol Simpan diklik, supaya lebih responsif. Isi Kendala/Catatan/Action Plan "
-        "untuk mencatat hambatan dan rencana tindak lanjut per project."
-    )
-
-    with st.form("project_form", clear_on_submit=False):
-        edited_df = st.data_editor(
-            df_projects,
-            num_rows="dynamic",
-            use_container_width=True,
-            key="projects_editor",
-            column_config={
-                "Nama Project": st.column_config.TextColumn("Nama Project", required=True, width="medium"),
-                "Status": st.column_config.SelectboxColumn(
-                    "Status", options=_PROJECT_STATUS_OPTIONS, required=True, width="small"
-                ),
-                "Due Date": st.column_config.DateColumn("Due Date", format="DD/MM/YYYY", width="small"),
-                "PIC": st.column_config.TextColumn("PIC", width="small"),
-                "Progress (%)": st.column_config.ProgressColumn(
-                    "Progress (%)", min_value=0, max_value=100, format="%d%%", width="small"
-                ),
-                "Kendala": st.column_config.TextColumn("Kendala", width="medium"),
-                "Catatan": st.column_config.TextColumn("Catatan", width="medium"),
-                "Action Plan": st.column_config.TextColumn("Action Plan", width="medium"),
-            },
+    render_project_inputs("sm", df_projects, _SM_FORM_SPEC, _save_projects, _PROJECTS_COLUMNS)
+    st.markdown("<br/>", unsafe_allow_html=True)
+    with st.expander("📋 Edit cepat lewat tabel (banyak project sekaligus)"):
+        st.caption(
+            "Tambah, edit, atau hapus baris langsung di tabel, lalu klik 💾 Simpan Perubahan. "
+            "Mengetik/memilih di dalam tabel TIDAK akan me-refresh dashboard — perubahan baru diproses "
+            "sekali saat tombol Simpan diklik, supaya lebih responsif. Isi Kendala/Catatan/Action Plan "
+            "untuk mencatat hambatan dan rencana tindak lanjut per project."
         )
-        submitted = st.form_submit_button("💾 Simpan Perubahan")
 
-    if submitted:
-        clean = edited_df.copy()
-        clean = clean[clean["Nama Project"].notna() & (clean["Nama Project"].astype(str).str.strip() != "")]
-        if "Status" in clean.columns:
-            clean["Status"] = clean["Status"].fillna("Belum Mulai")
-        if "Progress (%)" in clean.columns:
-            clean["Progress (%)"] = pd.to_numeric(clean["Progress (%)"], errors="coerce").fillna(0).clip(0, 100)
-        _save_projects(clean)
-        st.success("Perubahan project berhasil disimpan.")
-        st.rerun()
+        with st.form("project_form", clear_on_submit=False):
+            edited_df = st.data_editor(
+                df_projects,
+                num_rows="dynamic",
+                use_container_width=True,
+                key="projects_editor",
+                column_config={
+                    "Nama Project": st.column_config.TextColumn("Nama Project", required=True, width="medium"),
+                    "Status": st.column_config.SelectboxColumn(
+                        "Status", options=_PROJECT_STATUS_OPTIONS, required=True, width="small"
+                    ),
+                    "Due Date": st.column_config.DateColumn("Due Date", format="DD/MM/YYYY", width="small"),
+                    "PIC": st.column_config.TextColumn("PIC", width="small"),
+                    "Progress (%)": st.column_config.ProgressColumn(
+                        "Progress (%)", min_value=0, max_value=100, format="%d%%", width="small"
+                    ),
+                    "Kendala": st.column_config.TextColumn("Kendala", width="medium"),
+                    "Catatan": st.column_config.TextColumn("Catatan", width="medium"),
+                    "Action Plan": st.column_config.TextColumn("Action Plan", width="medium"),
+                },
+            )
+            submitted = st.form_submit_button("💾 Simpan Perubahan")
+
+        if submitted:
+            clean = edited_df.copy()
+            clean = clean[clean["Nama Project"].notna() & (clean["Nama Project"].astype(str).str.strip() != "")]
+            if "Status" in clean.columns:
+                clean["Status"] = clean["Status"].fillna("Belum Mulai")
+            if "Progress (%)" in clean.columns:
+                clean["Progress (%)"] = pd.to_numeric(clean["Progress (%)"], errors="coerce").fillna(0).clip(0, 100)
+            _save_projects(clean)
+            st.success("Perubahan project berhasil disimpan.")
+            st.rerun()
 
     if not df_projects.empty:
         st.markdown("<br/>", unsafe_allow_html=True)
@@ -4673,8 +4838,8 @@ with tab8:
 
     if df_dm.empty:
         st.info(
-            "Belum ada project Digital Marketing. Isi tabel **Daftar Project** di bawah (nama project, kategori, PIC, "
-            "status, progress, update minggu ini), lalu klik 💾 Simpan. Donut progress akan muncul otomatis."
+            "Belum ada project Digital Marketing. Klik **➕ Tambah project baru** di bawah, isi formulirnya, "
+            "lalu klik Tambah Project. Donut progress akan muncul otomatis."
         )
     else:
         aktif = df_dm[df_dm["Status"] != "Selesai"]
@@ -4769,34 +4934,36 @@ with tab8:
             )
 
     st.markdown("<br/>", unsafe_allow_html=True)
-    st.markdown("###### Daftar Project")
-    st.caption(
-        "Tambah, edit, atau hapus baris langsung di tabel, lalu klik 💾 Simpan. Saat review mingguan, perbarui "
-        "kolom Progress, Status, Update Minggu Ini, Kendala, dan Rencana Minggu Depan untuk tiap project."
-    )
-    with st.form("dm_project_form", clear_on_submit=False):
-        dm_edited = st.data_editor(
-            df_dm, num_rows="dynamic", use_container_width=True, key="dm_projects_editor",
-            column_config={
-                "Nama Project": st.column_config.TextColumn("Nama Project", required=True, width="medium"),
-                "Kategori": st.column_config.SelectboxColumn("Kategori", options=_DM_KATEGORI_OPTIONS, width="small"),
-                "PIC": st.column_config.TextColumn("PIC", width="small"),
-                "Status": st.column_config.SelectboxColumn("Status", options=_PROJECT_STATUS_OPTIONS, required=True,
-                                                           default="Belum Mulai", width="small"),
-                "Mulai": st.column_config.DateColumn("Mulai", format="DD/MM/YYYY", width="small"),
-                "Due Date": st.column_config.DateColumn("Due Date", format="DD/MM/YYYY", width="small"),
-                "Progress (%)": st.column_config.NumberColumn("Progress (%)", min_value=0, max_value=100, step=5,
-                                                              format="%d%%", default=0, width="small"),
-                "Update Minggu Ini": st.column_config.TextColumn("Update Minggu Ini", width="large"),
-                "Kendala": st.column_config.TextColumn("Kendala", width="medium"),
-                "Rencana Minggu Depan": st.column_config.TextColumn("Rencana Minggu Depan", width="medium"),
-            },
+    render_project_inputs("dm", df_dm, _DM_FORM_SPEC, lambda d: _dm_save_projects(d, _dm_week), _DM_COLUMNS)
+    st.markdown("<br/>", unsafe_allow_html=True)
+    with st.expander("📋 Edit cepat lewat tabel (banyak project sekaligus)"):
+        st.caption(
+            "Tambah, edit, atau hapus baris langsung di tabel, lalu klik 💾 Simpan. Saat review mingguan, perbarui "
+            "kolom Progress, Status, Update Minggu Ini, Kendala, dan Rencana Minggu Depan untuk tiap project."
         )
-        dm_submitted = st.form_submit_button("💾 Simpan & Catat Review Minggu Ini")
-    if dm_submitted:
-        _dm_save_projects(dm_edited, _dm_week)
-        st.success(f"Tersimpan. Review minggu {_week_label(_dm_week)} sudah tercatat di riwayat.")
-        st.rerun()
+        with st.form("dm_project_form", clear_on_submit=False):
+            dm_edited = st.data_editor(
+                df_dm, num_rows="dynamic", use_container_width=True, key="dm_projects_editor",
+                column_config={
+                    "Nama Project": st.column_config.TextColumn("Nama Project", required=True, width="medium"),
+                    "Kategori": st.column_config.SelectboxColumn("Kategori", options=_DM_KATEGORI_OPTIONS, width="small"),
+                    "PIC": st.column_config.TextColumn("PIC", width="small"),
+                    "Status": st.column_config.SelectboxColumn("Status", options=_PROJECT_STATUS_OPTIONS, required=True,
+                                                               default="Belum Mulai", width="small"),
+                    "Mulai": st.column_config.DateColumn("Mulai", format="DD/MM/YYYY", width="small"),
+                    "Due Date": st.column_config.DateColumn("Due Date", format="DD/MM/YYYY", width="small"),
+                    "Progress (%)": st.column_config.NumberColumn("Progress (%)", min_value=0, max_value=100, step=5,
+                                                                  format="%d%%", default=0, width="small"),
+                    "Update Minggu Ini": st.column_config.TextColumn("Update Minggu Ini", width="large"),
+                    "Kendala": st.column_config.TextColumn("Kendala", width="medium"),
+                    "Rencana Minggu Depan": st.column_config.TextColumn("Rencana Minggu Depan", width="medium"),
+                },
+            )
+            dm_submitted = st.form_submit_button("💾 Simpan & Catat Review Minggu Ini")
+        if dm_submitted:
+            _dm_save_projects(dm_edited, _dm_week)
+            st.success(f"Tersimpan. Review minggu {_week_label(_dm_week)} sudah tercatat di riwayat.")
+            st.rerun()
 
     if not dm_hist.empty:
         st.markdown("<br/>", unsafe_allow_html=True)
