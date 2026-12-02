@@ -278,7 +278,7 @@ _prepare_runtime_data()
 
 _SYNC_DIR_PAIRS = [
     (f"data/{d}", os.path.join(_RUNTIME_DATA_DIR, d))
-    for d in ["main", "ads", "walkin", "target", "corp", "log", "projects", "_cache"]
+    for d in ["main", "ads", "walkin", "target", "corp", "log", "projects", "project_images", "_cache"]
 ]
 
 
@@ -3496,12 +3496,12 @@ def render_project_progress_bar(row) -> str:
 
 _DM_PROJECTS_PATH = os.path.join(DATA_DIR, "projects", "digital_marketing_projects.csv")
 _DM_WEEKLY_PATH = os.path.join(DATA_DIR, "projects", "digital_marketing_weekly.csv")
-_DM_COLUMNS = ["Nama Project", "Kategori", "Cabang", "PIC", "Status", "Mulai", "Due Date", "Target KPI", "Aktual", "Progress (%)", "Milestone",
+_DM_COLUMNS = ["Nama Project", "Kategori", "Cabang", "PIC", "Status", "Mulai", "Due Date", "Target KPI", "Aktual", "Progress (%)", "Milestone", "Gambar",
                "Update Minggu Ini", "Kendala", "Rencana Minggu Depan"]
 _DM_WEEKLY_COLUMNS = ["Minggu", "Nama Project", "Kategori", "Cabang", "PIC", "Status", "Progress (%)", "Update Minggu Ini"]
 _DM_KATEGORI_OPTIONS = ["Meta Ads", "Google Ads", "TikTok", "Konten Sosmed", "SEO / Website",
                         "Google Maps / GMB", "Marketplace", "Event / Promo", "Lainnya"]
-_DM_TEXT_COLS = ["Kategori", "Cabang", "Target KPI", "Aktual", "Milestone", "PIC", "Update Minggu Ini", "Kendala", "Rencana Minggu Depan"]
+_DM_TEXT_COLS = ["Kategori", "Cabang", "Target KPI", "Aktual", "Milestone", "Gambar", "PIC", "Update Minggu Ini", "Kendala", "Rencana Minggu Depan"]
 
 
 def _week_start(d: date) -> date:
@@ -3820,6 +3820,7 @@ _DM_FORM_SPEC = [
     dict(col="Due Date", kind="date", label="Target selesai (due date)"),
     dict(col="Target KPI", kind="text", label="🎯 Target hasil (KPI)", ph="mis. 20 leads/hari, CPL ≤ Rp15.000"),
     dict(col="Aktual", kind="text", label="📊 Hasil aktual saat ini", ph="mis. 12 leads/hari, CPL Rp18.000"),
+    dict(col="Gambar", kind="image", label="🖼️ Foto / poster program (opsional)"),
     dict(col="Progress (%)", kind="milestone", label="Progress", template="dm"),
     dict(col="Update Minggu Ini", kind="area", label="✅ Update minggu ini", ph="Apa yang sudah dikerjakan minggu ini"),
     dict(col="Kendala", kind="area", label="⚠️ Kendala", ph="Hambatan yang sedang dihadapi (boleh kosong)"),
@@ -3877,6 +3878,20 @@ def _project_form_fields(spec, key: str, row: dict = None) -> dict:
                     index=_PROJECT_STATUS_OPTIONS.index(cur) if cur in _PROJECT_STATUS_OPTIONS else 0, key=k)
             elif f["kind"] == "date":
                 vals[f["col"]] = st.date_input(f["label"], value=_to_date_or_none(cur), format="DD/MM/YYYY", key=k)
+    for f in spec:
+        if f["kind"] == "image":
+            ic1, ic2 = st.columns([3, 1])
+            with ic1:
+                vals["_img_file"] = st.file_uploader(
+                    f["label"], type=["jpg", "jpeg", "png", "webp"], key=f"{key}_img",
+                    help="Mis. poster promo atau foto produk. Tanpa gambar, kartu memakai ilustrasi otomatis.")
+            cur_img = _dm_image_uri(row.get(f["col"]))
+            with ic2:
+                if cur_img:
+                    st.markdown(f'<img src="{cur_img}" style="width:100%;border-radius:10px;margin-top:4px;">',
+                                unsafe_allow_html=True)
+                    vals["_img_del"] = st.checkbox("Hapus gambar", key=f"{key}_imgdel")
+            vals[f["col"]] = row.get(f["col"]) or ""
     for f in spec:
         if f["kind"] == "milestone":
             tkey = f.get("template", "sm")
@@ -3940,6 +3955,18 @@ def _clean_project_vals(vals: dict) -> dict:
     return vals
 
 
+def _apply_image(vals: dict) -> dict:
+    up = vals.pop("_img_file", None)
+    if vals.pop("_img_del", False):
+        vals["Gambar"] = ""
+    if up is not None:
+        try:
+            vals["Gambar"] = _dm_store_image(up, vals.get("Nama Project", ""))
+        except Exception:
+            st.warning("Gambar tidak bisa dibaca. Coba upload file JPG atau PNG lain.")
+    return vals
+
+
 def render_project_inputs(prefix: str, df: pd.DataFrame, spec, save_fn, columns):
     """Formulir Tambah Project + Update per project. save_fn(df_baru) menyimpan."""
     flash = st.session_state.pop(f"{prefix}_flash", None)
@@ -3952,7 +3979,7 @@ def render_project_inputs(prefix: str, df: pd.DataFrame, spec, save_fn, columns)
             vals = _project_form_fields(spec, f"{prefix}_add")
             add = st.form_submit_button("➕ Tambah Project", type="primary")
         if add:
-            vals = _clean_project_vals(vals)
+            vals = _apply_image(_clean_project_vals(vals))
             if not vals["Nama Project"]:
                 st.error("Nama project wajib diisi. Isi nama project lalu klik Tambah lagi.")
             elif vals["Nama Project"].lower() in df["Nama Project"].astype(str).str.lower().str.strip().tolist():
@@ -3989,7 +4016,7 @@ def render_project_inputs(prefix: str, df: pd.DataFrame, spec, save_fn, columns)
                 with b2:
                     hapus = st.form_submit_button("🗑️ Hapus")
             if save:
-                vals = _clean_project_vals(vals)
+                vals = _apply_image(_clean_project_vals(vals))
                 if not vals["Nama Project"]:
                     st.error("Nama project tidak boleh kosong.")
                 else:
@@ -4144,6 +4171,262 @@ def render_program_per_cabang(df: pd.DataFrame, prefix: str):
     if kosong:
         st.caption(f"Belum ada program khusus{'' if show_done else ' yang berjalan'} di: " + ", ".join(kosong) +
                    (" (tetap ikut program semua cabang)." if not semua.empty else "."))
+
+
+# ========================= Digital Marketing: tampilan kartu program =========================
+# Kartu program bergambar (pengganti donut polos): ilustrasi otomatis dari nama
+# program + warna gradasi sesuai kategori, atau foto/poster yang di-upload tim.
+
+_DM_IMG_DIR = os.path.join(DATA_DIR, "project_images")
+
+# (kata kunci di nama project, ikon). Dicek berurutan; maksimal 2 ikon dipakai.
+_DM_ICON_RULES = [
+    (("laptop", "notebook", "macbook", "chromebook", "komputer", "pc "), "💻"),
+    (("baterai", "battery", "batre"), "🔋"),
+    (("lcd", "layar", "screen", "oled"), "📱"),
+    (("z series", "z fold", "z flip", "fold", "flip", "iphone", "samsung", "handphone", " hp", "hp "), "📱"),
+    (("antar jemput", "jemput", "delivery", "kurir", "pickup", "pick up"), "🛵"),
+    (("mati total", "servis", "service", "perbaikan", "repair", "teknisi"), "🛠️"),
+    (("clean up", "cleanup", "install", "software", "windows", "upgrade"), "🧹"),
+    (("sewa", "rental"), "🔑"),
+    (("pengadaan", "corporate", "b2b", "kantor", "instansi"), "🏢"),
+    (("promo", "diskon", "murah", "harga", "cashback", "gratis"), "🏷️"),
+    (("member", "kartu", "loyalty"), "💳"),
+    (("konten", "video", "reels", "tiktok", "youtube"), "🎬"),
+    (("iklan", "ads", "campaign", "kampanye"), "📣"),
+    (("seo", "website", "landing"), "🌐"),
+    (("maps", "gmb", "google bisnis", "review"), "📍"),
+    (("event", "pameran", "bazar", "sekolah", "smk", "kampus"), "🎉"),
+    (("whatsapp", " wa ", "chat", "cs "), "💬"),
+    (("net", "internet", "wifi", "isp", "fiber"), "📶"),
+]
+
+# Gradasi header kartu mengikuti jenis program (ikon utama), supaya tiap
+# program punya warna sendiri walau kategorinya sama (mis. semua Meta Ads).
+_DM_ICON_STYLE = {
+    "💻": ("#4F46E5", "#06B6D4"), "🔋": ("#16A34A", "#A3E635"), "📱": ("#7C3AED", "#EC4899"),
+    "🛵": ("#EA580C", "#FACC15"), "🛠️": ("#334155", "#F97316"), "🧹": ("#0EA5E9", "#A78BFA"),
+    "🔑": ("#0F766E", "#5EEAD4"), "🏢": ("#1E3A8A", "#38BDF8"), "🏷️": ("#DC2626", "#F59E0B"),
+    "💳": ("#9333EA", "#F472B6"), "🎬": ("#111827", "#FE2C55"), "📣": ("#1877F2", "#8B3DFF"),
+    "🌐": ("#0284C7", "#22D3EE"), "📍": ("#0F9D58", "#F4B400"), "🎉": ("#7C3AED", "#EC4899"),
+    "💬": ("#16A34A", "#22D3EE"), "📶": ("#0891B2", "#6366F1"),
+}
+
+# Gradasi header per kategori utama (kategori pertama project).
+_DM_CAT_STYLE = {
+    "Meta Ads": ("#1877F2", "#8B3DFF"),
+    "Google Ads": ("#4285F4", "#0F9D58"),
+    "TikTok": ("#111827", "#FE2C55"),
+    "Konten Sosmed": ("#F58529", "#DD2A7B"),
+    "SEO / Website": ("#0284C7", "#22D3EE"),
+    "Google Maps / GMB": ("#0F9D58", "#F4B400"),
+    "Marketplace": ("#F97316", "#E11D48"),
+    "Event / Promo": ("#7C3AED", "#EC4899"),
+    "Lainnya": ("#0F766E", "#14B8A6"),
+}
+
+_DM_CSS = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;700;800&display=swap');
+.dmx{font-family:'Plus Jakarta Sans',system-ui,sans-serif}
+.dmx-hero{position:relative;overflow:hidden;border-radius:20px;padding:26px 30px;color:#fff;
+ background:radial-gradient(circle at 12% 120%,#FE2C55 0,rgba(254,44,85,0) 42%),
+ radial-gradient(circle at 70% -30%,#1877F2 0,rgba(24,119,242,0) 48%),
+ radial-gradient(circle at 105% 90%,#F4B400 0,rgba(244,180,0,0) 38%),#0B1020;
+ display:flex;flex-wrap:wrap;gap:24px;align-items:center;justify-content:space-between;margin-bottom:18px}
+.dmx-hero h1{font-family:'Plus Jakarta Sans',system-ui,sans-serif;font-size:2.3em;font-weight:800;margin:0;line-height:1.05;
+ letter-spacing:-.02em;color:#fff;padding:0}
+.dmx-hero .eyb{font-size:.78em;letter-spacing:.18em;text-transform:uppercase;font-weight:700;color:#c7d2fe;margin-bottom:6px}
+.dmx-hero .sub{color:#cbd5e1;font-size:.92em;margin-top:8px}
+.dmx-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.dmx-chip{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:4px 12px;
+ font-size:.82em;font-weight:600;color:#fff;backdrop-filter:blur(4px)}
+.dmx-ring{--p:0;--c:#22d3ee;width:132px;height:132px;border-radius:50%;flex:none;
+ background:conic-gradient(var(--c) calc(var(--p)*1%),rgba(255,255,255,.14) 0);display:grid;place-items:center}
+.dmx-ring>div{width:104px;height:104px;border-radius:50%;background:#0B1020;display:grid;place-items:center;text-align:center}
+.dmx-ring b{font-size:1.9em;font-weight:800;line-height:1;color:#fff}
+.dmx-ring small{display:block;font-size:.66em;color:#94a3b8;margin-top:4px;line-height:1.2}
+.dmx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:18px;margin:6px 0 10px}
+.dmx-card{background:#fff;border-radius:18px;overflow:hidden;box-shadow:0 2px 6px rgba(15,23,42,.06),0 10px 24px rgba(15,23,42,.06);
+ border:1px solid #eef0f4;display:flex;flex-direction:column;transition:transform .15s ease,box-shadow .15s ease}
+.dmx-card:hover{transform:translateY(-3px);box-shadow:0 4px 10px rgba(15,23,42,.08),0 18px 36px rgba(15,23,42,.10)}
+.dmx-media{position:relative;height:150px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.dmx-media img{width:100%;height:100%;object-fit:cover;display:block}
+.dmx-emo{font-size:64px;line-height:1;filter:drop-shadow(0 8px 14px rgba(0,0,0,.25))}
+.dmx-emo2{position:absolute;right:18px;bottom:12px;font-size:30px;filter:drop-shadow(0 4px 8px rgba(0,0,0,.25))}
+.dmx-deco{position:absolute;border-radius:50%;background:rgba(255,255,255,.14)}
+.dmx-badge{position:absolute;top:12px;left:12px;background:rgba(255,255,255,.95);border-radius:999px;padding:3px 10px;
+ font-size:.72em;font-weight:800;letter-spacing:.02em}
+.dmx-delta{position:absolute;top:12px;right:12px;background:rgba(11,16,32,.72);color:#fff;border-radius:999px;padding:3px 10px;
+ font-size:.72em;font-weight:700}
+.dmx-body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:10px;flex:1}
+.dmx-title{font-size:1.08em;font-weight:800;color:#0f172a;line-height:1.25;margin:0}
+.dmx-cats{display:flex;flex-wrap:wrap;gap:5px}
+.dmx-cat{font-size:.7em;font-weight:700;border-radius:6px;padding:2px 7px;color:#fff}
+.dmx-row{display:flex;gap:14px;align-items:center}
+.dmx-mini{--p:0;--c:#2563eb;width:70px;height:70px;border-radius:50%;flex:none;
+ background:conic-gradient(var(--c) calc(var(--p)*1%),#eef2f7 0);display:grid;place-items:center}
+.dmx-mini>div{width:54px;height:54px;border-radius:50%;background:#fff;display:grid;place-items:center;
+ font-weight:800;font-size:1.02em;color:#0f172a}
+.dmx-stage{font-size:.8em;color:#334155;line-height:1.35;min-width:0}
+.dmx-stage .lbl{font-size:.82em;color:#94a3b8;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+.dmx-kpi{background:#f0fdfa;border-radius:10px;padding:7px 10px;font-size:.78em;color:#115e59;line-height:1.4}
+.dmx-meta{margin-top:auto;display:flex;justify-content:space-between;gap:8px;font-size:.74em;color:#64748b;
+ border-top:1px dashed #e2e8f0;padding-top:9px}
+</style>
+"""
+
+
+def _dm_icons(nama: str, kategori: str) -> list:
+    text = f" {str(nama).lower()} "
+    out = []
+    for keys, ico in _DM_ICON_RULES:
+        if any(k in text for k in keys) and ico not in out:
+            out.append(ico)
+        if len(out) == 2:
+            break
+    if not out:
+        cat_icon = {"Meta Ads": "📣", "Google Ads": "🔎", "TikTok": "🎬", "Konten Sosmed": "📸",
+                    "SEO / Website": "🌐", "Google Maps / GMB": "📍", "Marketplace": "🛒", "Event / Promo": "🎉"}
+        cats = _split_multi(kategori)
+        out = [cat_icon.get(cats[0], "🚀") if cats else "🚀"]
+    return out
+
+
+@st.cache_data(show_spinner=False)
+def _dm_image_data_uri(path: str, mtime: float) -> str:
+    try:
+        with open(path, "rb") as f:
+            return "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
+    except OSError:
+        return ""
+
+
+def _dm_image_uri(fname) -> str:
+    fname = str(fname or "").strip()
+    if not fname:
+        return ""
+    path = os.path.join(_DM_IMG_DIR, os.path.basename(fname))
+    if not os.path.exists(path):
+        return ""
+    return _dm_image_data_uri(path, os.path.getmtime(path))
+
+
+def _dm_store_image(uploaded, nama: str) -> str:
+    """Simpan foto/poster program (dikecilkan, JPEG) lalu backup ke GitHub. -> nama file."""
+    img = Image.open(uploaded)
+    img = img.convert("RGB")
+    img.thumbnail((900, 900))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=82, optimize=True)
+    data = buf.getvalue()
+    fname = f"{hashlib.md5(str(nama).encode()).hexdigest()[:10]}_{int(datetime.now().timestamp())}.jpg"
+    os.makedirs(_DM_IMG_DIR, exist_ok=True)
+    with open(os.path.join(_DM_IMG_DIR, fname), "wb") as f:
+        f.write(data)
+    if _GH_ENABLED:
+        try:
+            github_upload_file(f"data/project_images/{fname}", data)
+        except Exception:
+            pass
+    return fname
+
+
+def _esc(t) -> str:
+    import html as _html
+    return _html.escape(str(t or ""))
+
+
+def render_dm_hero(df: pd.DataFrame, week_label: str, avg_prog: float, prev_avg):
+    st.markdown(_DM_CSS, unsafe_allow_html=True)
+    n = len(df)
+    cnt = df["Status"].value_counts() if n else pd.Series(dtype=int)
+    cabs = set()
+    for v in df.get("Cabang", pd.Series(dtype=str)):
+        cabs.update(_split_multi(v))
+    cab_txt = "19 cabang" if _SEMUA_CABANG in cabs else f"{len(cabs)} cabang"
+    delta = ""
+    if prev_avg is not None:
+        d = avg_prog - prev_avg
+        delta = f"{'▲' if d >= 0 else '▼'} {abs(d):.0f}% vs minggu lalu"
+    ring_c = "#22c55e" if avg_prog >= 70 else "#22d3ee" if avg_prog >= 40 else "#f59e0b"
+    chips = [f"🚀 {n} program", f"🔵 {int(cnt.get('Berjalan', 0))} berjalan", f"✅ {int(cnt.get('Selesai', 0))} selesai"]
+    if int(cnt.get("Tertunda", 0)):
+        chips.append(f"⛔ {int(cnt.get('Tertunda', 0))} tertunda")
+    if int(cnt.get("Belum Mulai", 0)):
+        chips.append(f"⏳ {int(cnt.get('Belum Mulai', 0))} belum mulai")
+    chips.append(f"🏪 {cab_txt}")
+    st.markdown(
+        '<div class="dmx dmx-hero"><div style="min-width:0;flex:1 1 320px;">'
+        '<div class="eyb">MFlash · Review Mingguan</div>'
+        '<h1>Digital Marketing</h1>'
+        f'<div class="sub">Minggu {_esc(week_label)} · apa yang sedang dikerjakan dan sejauh mana hasilnya</div>'
+        f'<div class="dmx-chips">{"".join(f"<span class=dmx-chip>{c}</span>" for c in chips)}</div></div>'
+        f'<div class="dmx-ring" style="--p:{avg_prog:.0f};--c:{ring_c};"><div><span><b>{avg_prog:.0f}%</b>'
+        f'<small>progress<br>rata-rata{("<br>" + delta) if delta else ""}</small></span></div></div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def render_dm_cards(df: pd.DataFrame, prev: dict):
+    cards = []
+    for _, r in df.iterrows():
+        nama, status = r["Nama Project"], r["Status"]
+        pct = float(r.get("Progress (%)") or 0)
+        sc = _PROJECT_STATUS_COLORS.get(status, "#9ca3af")
+        cats = _split_multi(r.get("Kategori"))
+        g1, g2 = _DM_CAT_STYLE.get(cats[0] if cats else "Lainnya", _DM_CAT_STYLE["Lainnya"])
+        img = _dm_image_uri(r.get("Gambar"))
+        if img:
+            media = f'<img src="{img}" alt="{_esc(nama)}">'
+            bg = "#0f172a"
+        else:
+            ic = _dm_icons(nama, r.get("Kategori"))
+            g1, g2 = _DM_ICON_STYLE.get(ic[0], (g1, g2))
+            media = ('<span class="dmx-deco" style="width:150px;height:150px;left:-40px;top:-60px;"></span>'
+                     '<span class="dmx-deco" style="width:90px;height:90px;right:-20px;bottom:-30px;"></span>'
+                     f'<span class="dmx-emo">{ic[0]}</span>'
+                     + (f'<span class="dmx-emo2">{ic[1]}</span>' if len(ic) > 1 else ""))
+            bg = f"linear-gradient(135deg,{g1},{g2})"
+        if nama in prev:
+            d = pct - float(prev[nama])
+            delta = f"{'▲' if d > 0 else '▼' if d < 0 else '='} {abs(d):.0f}% minggu ini"
+        else:
+            delta = "✨ baru"
+        cat_html = "".join(
+            f'<span class="dmx-cat" style="background:{_DM_CAT_STYLE.get(c, _DM_CAT_STYLE["Lainnya"])[0]};">{_esc(c)}</span>'
+            for c in cats) or '<span class="dmx-cat" style="background:#94a3b8;">Tanpa kategori</span>'
+        items = _parse_ms(r.get("Milestone"))
+        cur, nxt = (_ms_current(_ms_normalize(items)), _ms_next(_ms_normalize(items))) if items else ("", "")
+        stage = (f'<div class="lbl">Tahap sekarang</div><div style="font-weight:700;">{_esc(cur) if cur else "Belum ada tahap tercapai"}</div>'
+                 + (f'<div style="color:#64748b;margin-top:3px;">➡️ {_esc(nxt)}</div>' if nxt and status != "Selesai" else ""))
+        if not items:
+            stage = ('<div class="lbl">Tahap sekarang</div>'
+                     '<div style="color:#64748b;">Belum diisi. Buka Update Project untuk centang tahap.</div>')
+        kt, ka = str(r.get("Target KPI") or "").strip(), str(r.get("Aktual") or "").strip()
+        kpi = ""
+        if kt or ka:
+            kpi = ('<div class="dmx-kpi">' + (f"🎯 <b>Target:</b> {_esc(kt)}" if kt else "")
+                   + ("<br>" if kt and ka else "") + (f"📊 <b>Aktual:</b> {_esc(ka)}" if ka else "") + "</div>")
+        cab = _split_multi(r.get("Cabang"))
+        cab_txt = ("Semua cabang" if _SEMUA_CABANG in cab else
+                   (", ".join(cab) if len(cab) <= 3 else f"{len(cab)} cabang") if cab else "Cabang belum diisi")
+        overdue = _project_is_overdue(r)
+        due = _fmt_due(r.get("Due Date"))
+        cards.append(
+            '<div class="dmx-card">'
+            f'<div class="dmx-media" style="background:{bg};">{media}'
+            f'<span class="dmx-badge" style="color:{sc};">● {_esc(status)}</span>'
+            f'<span class="dmx-delta">{delta}</span></div>'
+            '<div class="dmx-body">'
+            f'<p class="dmx-title">{_esc(nama)}</p><div class="dmx-cats">{cat_html}</div>'
+            f'<div class="dmx-row"><div class="dmx-mini" style="--p:{pct:.0f};--c:{sc};"><div>{pct:.0f}%</div></div>'
+            f'<div class="dmx-stage">{stage}</div></div>{kpi}'
+            f'<div class="dmx-meta"><span>👤 {_esc(r.get("PIC") or "-")} · 🏪 {_esc(cab_txt)}</span>'
+            f'<span style="white-space:nowrap;{"color:#dc2626;font-weight:700;" if overdue else ""}">📅 {due}{" ⚠️" if overdue else ""}</span></div>'
+            '</div></div>'
+        )
+    st.markdown(f'<div class="dmx dmx-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
 
 
 # ========================= PPTX/PDF export machinery =========================
@@ -5218,16 +5501,14 @@ with tab7:
         st.plotly_chart(fig_proj, use_container_width=True, key="chart_project_status")
 
 with tab8:
-    st.subheader("📱 Digital Marketing — Review Project Mingguan")
     _dm_today = date.today()
     _dm_week = _week_start(_dm_today)
     df_dm = _dm_read_projects()
     dm_hist = _dm_read_weekly()
     dm_prev = _dm_prev_progress(dm_hist, _dm_week)
-    st.caption(
-        f"Minggu review: **{_week_label(_dm_week)}**. Progress dibandingkan dengan review terakhir sebelum minggu ini. "
-        "Setiap kali daftar project disimpan, kondisi minggu ini otomatis tercatat di riwayat."
-    )
+    _dm_avg = float(df_dm["Progress (%)"].mean()) if not df_dm.empty else 0.0
+    _dm_pv = [dm_prev[n] for n in df_dm["Nama Project"] if n in dm_prev]
+    render_dm_hero(df_dm, _week_label(_dm_week), _dm_avg, float(pd.Series(_dm_pv).mean()) if _dm_pv else None)
 
     if df_dm.empty:
         st.info(
@@ -5265,34 +5546,9 @@ with tab8:
                 )
 
         st.markdown("<br/>", unsafe_allow_html=True)
-        dcol1, dcol2 = st.columns(2)
-        with dcol1:
-            delta_txt = ""
-            if prev_avg is not None:
-                d = avg_prog - prev_avg
-                delta_txt = f"<br><span style='font-size:12px;color:#6b7280'>{'▲' if d >= 0 else '▼'} {abs(d):.1f}% vs review lalu</span>"
-            st.plotly_chart(
-                _dm_donut(avg_prog, "#0f766e", f"<b>{avg_prog:.0f}%</b>{delta_txt}", height=300,
-                          title="Progress rata-rata semua project"),
-                use_container_width=True, key="dm_donut_overall",
-            )
-        with dcol2:
-            sc = df_dm["Status"].value_counts().reindex(_PROJECT_STATUS_OPTIONS).fillna(0)
-            fig_st = go.Figure(go.Pie(
-                labels=sc.index, values=sc.values, hole=0.6, sort=False,
-                marker=dict(colors=[_PROJECT_STATUS_COLORS[s] for s in sc.index]),
-                textinfo="value", hovertemplate="%{label}: %{value} project<extra></extra>",
-                title=dict(text=f"<b>{len(df_dm)}</b><br><span style='font-size:12px;color:#6b7280'>project</span>",
-                           position="middle center", font=dict(size=20)),
-            ))
-            fig_st.update_layout(height=300, margin=dict(t=36, b=8, l=8, r=8), paper_bgcolor="rgba(0,0,0,0)",
-                                 title=dict(text="Status project", x=0.5, xanchor="center", font=dict(size=13)),
-                                 legend=dict(orientation="h", y=-0.05, x=0.5, xanchor="center"))
-            st.plotly_chart(fig_st, use_container_width=True, key="dm_donut_status")
-
-        st.markdown("###### 🍩 Progress per Project")
-        st.caption("Angka di tengah = progress saat ini. Di bawahnya perubahan dibanding review terakhir. "
-                   "Warna: biru = berjalan, hijau = selesai, merah = tertunda, abu-abu = belum mulai.")
+        st.markdown("### 🎯 Program yang Sedang Digarap")
+        st.caption("Setiap kartu menampilkan progress, tahap saat ini, tahap berikutnya, dan perubahan minggu ini. "
+                   "Upload foto/poster lewat Update Project supaya kartunya memakai gambar program sendiri.")
         fc1, fc2 = st.columns(2)
         with fc1:
             kat_opts = sorted({k for v in df_dm["Kategori"] for k in (_split_multi(v) or ["Lainnya"])})
@@ -5310,7 +5566,7 @@ with tab8:
         order = {"Tertunda": 0, "Berjalan": 1, "Belum Mulai": 2, "Selesai": 3}
         df_view = df_view.assign(_o=df_view["Status"].map(order)).sort_values(["_o", "Progress (%)"]).drop(columns="_o")
         if not df_view.empty:
-            st.plotly_chart(_dm_project_donuts(df_view, dm_prev), use_container_width=True, key="dm_donut_projects")
+            render_dm_cards(df_view, dm_prev)
 
         render_program_per_cabang(df_dm, "dm")
         st.markdown("###### 📝 Catatan Review Minggu Ini")
