@@ -4246,12 +4246,19 @@ _DM_CSS = """
 .dmx-ring>div{width:104px;height:104px;border-radius:50%;background:#0B1020;display:grid;place-items:center;text-align:center}
 .dmx-ring b{font-size:1.9em;font-weight:800;line-height:1;color:#fff}
 .dmx-ring small{display:block;font-size:.66em;color:#94a3b8;margin-top:4px;line-height:1.2}
-.dmx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:18px;margin:6px 0 10px}
+.dmx-grid{columns:280px;column-gap:18px;margin:6px 0 10px}
+.dmx-grid>.dmx-card{break-inside:avoid;-webkit-column-break-inside:avoid;margin-bottom:18px;width:100%}
 .dmx-card{background:#fff;border-radius:18px;overflow:hidden;box-shadow:0 2px 6px rgba(15,23,42,.06),0 10px 24px rgba(15,23,42,.06);
  border:1px solid #eef0f4;display:flex;flex-direction:column;transition:transform .15s ease,box-shadow .15s ease}
 .dmx-card:hover{transform:translateY(-3px);box-shadow:0 4px 10px rgba(15,23,42,.08),0 18px 36px rgba(15,23,42,.10)}
 .dmx-media{position:relative;height:150px;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .dmx-media img{width:100%;height:100%;object-fit:cover;display:block}
+.dmx-poster{position:relative;width:100%;overflow:hidden;background:#0f172a}
+.dmx-poster .bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(18px) saturate(1.2);
+ transform:scale(1.25);opacity:.75}
+.dmx-poster .fg{position:relative;width:100%;height:100%;object-fit:contain;display:block}
+.dmx-tags{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.dmx-tag{border-radius:999px;padding:3px 10px;font-size:.72em;font-weight:800}
 .dmx-emo{font-size:64px;line-height:1;filter:drop-shadow(0 8px 14px rgba(0,0,0,.25))}
 .dmx-emo2{position:absolute;right:18px;bottom:12px;font-size:30px;filter:drop-shadow(0 4px 8px rgba(0,0,0,.25))}
 .dmx-deco{position:absolute;border-radius:50%;background:rgba(255,255,255,.14)}
@@ -4271,7 +4278,7 @@ _DM_CSS = """
 .dmx-stage{font-size:.8em;color:#334155;line-height:1.35;min-width:0}
 .dmx-stage .lbl{font-size:.82em;color:#94a3b8;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
 .dmx-kpi{background:#f0fdfa;border-radius:10px;padding:7px 10px;font-size:.78em;color:#115e59;line-height:1.4}
-.dmx-meta{margin-top:auto;display:flex;justify-content:space-between;gap:8px;font-size:.74em;color:#64748b;
+.dmx-meta{display:flex;justify-content:space-between;gap:8px;font-size:.74em;color:#64748b;
  border-top:1px dashed #e2e8f0;padding-top:9px}
 </style>
 """
@@ -4294,22 +4301,29 @@ def _dm_icons(nama: str, kategori: str) -> list:
 
 
 @st.cache_data(show_spinner=False)
-def _dm_image_data_uri(path: str, mtime: float) -> str:
+def _dm_image_data_uri(path: str, mtime: float) -> tuple:
+    """-> (data URI, lebar, tinggi)."""
     try:
         with open(path, "rb") as f:
-            return "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
-    except OSError:
-        return ""
+            raw = f.read()
+        w, h = Image.open(io.BytesIO(raw)).size
+        return "data:image/jpeg;base64," + base64.b64encode(raw).decode(), w, h
+    except Exception:
+        return "", 0, 0
+
+
+def _dm_image_info(fname) -> tuple:
+    fname = str(fname or "").strip()
+    if not fname:
+        return "", 0, 0
+    path = os.path.join(_DM_IMG_DIR, os.path.basename(fname))
+    if not os.path.exists(path):
+        return "", 0, 0
+    return _dm_image_data_uri(path, os.path.getmtime(path))
 
 
 def _dm_image_uri(fname) -> str:
-    fname = str(fname or "").strip()
-    if not fname:
-        return ""
-    path = os.path.join(_DM_IMG_DIR, os.path.basename(fname))
-    if not os.path.exists(path):
-        return ""
-    return _dm_image_data_uri(path, os.path.getmtime(path))
+    return _dm_image_info(fname)[0]
 
 
 def _dm_store_image(uploaded, nama: str) -> str:
@@ -4376,9 +4390,15 @@ def render_dm_cards(df: pd.DataFrame, prev: dict):
         sc = _PROJECT_STATUS_COLORS.get(status, "#9ca3af")
         cats = _split_multi(r.get("Kategori"))
         g1, g2 = _DM_CAT_STYLE.get(cats[0] if cats else "Lainnya", _DM_CAT_STYLE["Lainnya"])
-        img = _dm_image_uri(r.get("Gambar"))
+        img, iw, ih = _dm_image_info(r.get("Gambar"))
         if img:
-            media = f'<img src="{img}" alt="{_esc(nama)}">'
+            # Tampilkan poster UTUH (tanpa terpotong): tinggi area mengikuti
+            # rasio gambar, dibatasi antara lebar 2,2:1 dan kotak 1:1. Kalau
+            # poster lebih tegak dari kotak, sisa ruang diisi versi blur poster.
+            ratio = min(max(iw / ih if ih else 1.6, 1.0), 2.2)
+            media = (f'<div class="dmx-poster" style="aspect-ratio:{ratio:.3f};">'
+                     f'<img class="bg" src="{img}" alt="">'
+                     f'<img class="fg" src="{img}" alt="{_esc(nama)}"></div>')
             bg = "#0f172a"
         else:
             ic = _dm_icons(nama, r.get("Kategori"))
@@ -4413,13 +4433,20 @@ def render_dm_cards(df: pd.DataFrame, prev: dict):
                    (", ".join(cab) if len(cab) <= 3 else f"{len(cab)} cabang") if cab else "Cabang belum diisi")
         overdue = _project_is_overdue(r)
         due = _fmt_due(r.get("Due Date"))
+        if img:
+            head = f'{media}'
+            tags = (f'<div class="dmx-tags"><span class="dmx-tag" style="background:{sc}1a;color:{sc};">● {_esc(status)}</span>'
+                    f'<span class="dmx-tag" style="background:#0f172a;color:#fff;">{delta}</span></div>')
+        else:
+            head = (f'<div class="dmx-media" style="background:{bg};">{media}'
+                    f'<span class="dmx-badge" style="color:{sc};">● {_esc(status)}</span>'
+                    f'<span class="dmx-delta">{delta}</span></div>')
+            tags = ""
         cards.append(
             '<div class="dmx-card">'
-            f'<div class="dmx-media" style="background:{bg};">{media}'
-            f'<span class="dmx-badge" style="color:{sc};">● {_esc(status)}</span>'
-            f'<span class="dmx-delta">{delta}</span></div>'
+            f'{head}'
             '<div class="dmx-body">'
-            f'<p class="dmx-title">{_esc(nama)}</p><div class="dmx-cats">{cat_html}</div>'
+            f'{tags}<p class="dmx-title">{_esc(nama)}</p><div class="dmx-cats">{cat_html}</div>'
             f'<div class="dmx-row"><div class="dmx-mini" style="--p:{pct:.0f};--c:{sc};"><div>{pct:.0f}%</div></div>'
             f'<div class="dmx-stage">{stage}</div></div>{kpi}'
             f'<div class="dmx-meta"><span>👤 {_esc(r.get("PIC") or "-")} · 🏪 {_esc(cab_txt)}</span>'
