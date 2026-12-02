@@ -244,10 +244,41 @@ def _gh_check_connection():
         return False, f"Gagal tersambung ke GitHub: {e}"
 
 
+# ===== Folder data kerja (DI LUAR file yang dilacak git) =====
+# Streamlit Cloud memperbarui app dengan `git pull`. Dulu app menulis data
+# (project, log, upload, cache) langsung ke folder data/ yang ikut dilacak git;
+# begitu ada file yang berubah lokal DAN berubah di GitHub, `git pull` gagal
+# dan app TERTAHAN di kode lama (kejadian: 1 Des 21.06, update tab Digital
+# Marketing tidak pernah masuk). Sekarang app hanya MEMBACA data/ dari repo,
+# dan semua baca/tulis memakai salinan kerja di .runtime/data/ (di-.gitignore).
+# Salinan repo yang lebih baru (setelah git pull) otomatis menimpa salinan kerja.
+_REPO_DATA_DIR = "data"
+_RUNTIME_DATA_DIR = os.path.join(".runtime", "data")
+
+
+def _prepare_runtime_data():
+    import shutil
+    if not os.path.isdir(_REPO_DATA_DIR):
+        os.makedirs(_RUNTIME_DATA_DIR, exist_ok=True)
+        return
+    for root, _dirs, files in os.walk(_REPO_DATA_DIR):
+        rel = os.path.relpath(root, _REPO_DATA_DIR)
+        dst_dir = os.path.normpath(os.path.join(_RUNTIME_DATA_DIR, rel))
+        os.makedirs(dst_dir, exist_ok=True)
+        for fn in files:
+            src, dst = os.path.join(root, fn), os.path.join(dst_dir, fn)
+            try:
+                if not os.path.exists(dst) or os.path.getmtime(src) > os.path.getmtime(dst):
+                    shutil.copy2(src, dst)
+            except OSError:
+                pass
+
+
+_prepare_runtime_data()
+
 _SYNC_DIR_PAIRS = [
-    ("data/main", "data/main"), ("data/ads", "data/ads"), ("data/walkin", "data/walkin"),
-    ("data/target", "data/target"), ("data/corp", "data/corp"), ("data/log", "data/log"),
-    ("data/projects", "data/projects"), ("data/_cache", "data/_cache"),
+    (f"data/{d}", os.path.join(_RUNTIME_DATA_DIR, d))
+    for d in ["main", "ads", "walkin", "target", "corp", "log", "projects", "_cache"]
 ]
 
 
@@ -336,7 +367,7 @@ def _dir_signature(dir_path: str) -> str:
     return "|".join(parts)
 
 
-CACHE_DATA_DIR = os.path.join("data", "_cache")
+CACHE_DATA_DIR = os.path.join(_RUNTIME_DATA_DIR, "_cache")
 
 # Naikkan angka ini setiap kali logika pengisian kolom di load_all_main_data()
 # berubah (mis. classify_pilar_hybrid), supaya cache parquet lama di disk/
@@ -417,7 +448,7 @@ def _save_cached_combined(dir_path: str, cache_name: str, df: pd.DataFrame, sche
 MAIN_SHEET_NAME = "Faktur Penjualan"
 _FAKTUR_SHEET_NAME = "Rincian Faktur Penjualan"
 
-DATA_DIR = "data"
+DATA_DIR = _RUNTIME_DATA_DIR
 MAIN_DATA_DIR = os.path.join(DATA_DIR, "main")
 ADS_DATA_DIR = os.path.join(DATA_DIR, "ads")
 WALKIN_DATA_DIR = os.path.join(DATA_DIR, "walkin")
