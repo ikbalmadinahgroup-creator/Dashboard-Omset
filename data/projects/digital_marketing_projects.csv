@@ -1,4 +1,4 @@
-Nama Project,Kategori,Cabang,PIC,Status,Mulai,Due Date,Target KPI,Aktual,Progress (%),Milestone,Update Minggu Ini,Kendala,Rencana Minggu Depan
+Nama Project,Kategori,Cabang,PIC,Status,Mulai,Due Date,Target KPI,Aktual,Progress (%),Milestone,Gambar,Update Minggu Ini,Kendala,Rencana Minggu Depan
 Program Ganti Baterai Mulai dari 199rb,"Meta Ads, Google Ads","RADJIMAN, DRAMAGA, CONDET, JATIBENING, WARBONG, CINERE, CIBINONG, JATIWARINGIN, CIKAMPEK, CILANGKAP, PEJATEN, CIBUBUR, CIMANGGIS",Billy,Berjalan,2026-12-01,2026-12-08,,,50,"[x] 10% | Brief & target (leads/hari, budget, periode) disepakati
 [x] 20% | Produksi konten
 [x] 30% | Review & approval konten
@@ -8,11 +8,11 @@ Program Ganti Baterai Mulai dari 199rb,"Meta Ads, Google Ads","RADJIMAN, DRAMAGA
 [ ] 70% | Leads harian mencapai target
 [ ] 80% | Target leads konsisten minimal 1 minggu
 [ ] 90% | Leads jadi transaksi / walk-in di cabang (closing tercatat)
-[ ] 100% | Evaluasi hasil (CPL, ROAS) & laporan rekomendasi",,,
-Program Clean Up + Install Laptop,"Meta Ads, Google Ads, SEO / Website",Semua Cabang,Billy,Selesai,2026-12-01,2026-12-08,,,100,,,,
-Program Z Series,"Meta Ads, Google Ads",Semua Cabang,Billy,Berjalan,2026-12-01,2026-12-08,,,30,,,,
-Pengadaan Laptop,"Meta Ads, Google Ads",Semua Cabang,Billy,Berjalan,2026-11-30,2026-12-08,,,90,,ubah strategi meta diarahkan ke landingpage,,evaluasi kualitas & potensi closing
-Sewa Laptop,"Meta Ads, Google Ads",Semua Cabang,Billy,Berjalan,2026-11-01,2026-12-08,,,10,,Evaluasi Closing,Tracking traffict,login wa untuk match trafffict
+[ ] 100% | Evaluasi hasil (CPL, ROAS) & laporan rekomendasi",,,,
+Program Clean Up + Install Laptop,"Meta Ads, Google Ads, SEO / Website",Semua Cabang,Billy,Selesai,2026-12-01,2026-12-08,,,100,,,,,
+Program Z Series,"Meta Ads, Google Ads",Semua Cabang,Billy,Berjalan,2026-12-01,2026-12-08,,,30,,,,,
+Pengadaan Laptop,"Meta Ads, Google Ads",Semua Cabang,Billy,Berjalan,2026-11-30,2026-12-08,,,90,,,ubah strategi meta diarahkan ke landingpage,,evaluasi kualitas & potensi closing
+Sewa Laptop,"Meta Ads, Google Ads",Semua Cabang,Billy,Berjalan,2026-11-01,2026-12-08,,,10,,,Evaluasi Closing,Tracking traffict,login wa untuk match trafffict
 Mati Total Antar Jemput PAXEL,"Meta Ads, Google Ads",KLENDER,Billy,Berjalan,2026-11-30,2026-12-08,,,60,"[x] 10% | Brief & target (leads/hari, budget, periode) disepakati
 [x] 20% | Produksi konten
 [x] 30% | Review & approval konten
@@ -22,5 +22,5 @@ Mati Total Antar Jemput PAXEL,"Meta Ads, Google Ads",KLENDER,Billy,Berjalan,2026
 [ ] 70% | Leads harian mencapai target
 [ ] 80% | Target leads konsisten minimal 1 minggu
 [ ] 90% | Leads jadi transaksi / walk-in di cabang (closing tercatat)
-[ ] 100% | Evaluasi hasil (CPL, ROAS) & laporan rekomendasi",Ganti Hook Bisa Antar Jemput,Iklan mati total biasa performa kurang baik,Ganti Hook Bisa Antar Jemput semua cabang
-MFlashnet,Google Ads,Semua Cabang,Billy,Selesai,2026-11-30,2026-12-08,,,100,,Optimasi kata kunci,pencarian sangat sedikit,pantau dan evaluasi ke Pilar
+[ ] 100% | Evaluasi hasil (CPL, ROAS) & laporan rekomendasi",d7afd771e0_1796181495.jpg,Ganti Hook Bisa Antar Jemput,Iklan mati total biasa performa kurang baik,Ganti Hook Bisa Antar Jemput semua cabang
+MFlashnet,Google Ads,Semua Cabang,Billy,Selesai,2026-11-30,2026-12-08,,,100,,,Optimasi kata kunci,pencarian sangat sedikit,pantau dan evaluasi ke Pilar
