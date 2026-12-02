@@ -19,6 +19,9 @@ for code,name in CAB.items():
     if not fd or not ff: missing.append(name); continue
     do=pd.read_excel(sorted(fd)[-1]); fk=pd.read_excel(sorted(ff)[-1])
     if 'KECAMATAN' not in do.columns: do['KECAMATAN']=None
+    # format export baru (Des 2026): 'KATEGORI PENJUALAN (1)' dsb.
+    for _d in (do,fk):
+        _d.rename(columns={x:'KATEGORI PENJUALAN' for x in _d.columns if str(x).upper().startswith('KATEGORI PENJUALAN') and x!='KATEGORI PENJUALAN'},inplace=True)
     c=[x for x in fk.columns if 'Pengiriman' in str(x) and ('Nomor' in str(x) or 'No' in str(x).split())][0]
     dov=do.dropna(subset=['NOMOR PENGIRIMAN PESANAN']).groupby('NOMOR PENGIRIMAN PESANAN').agg(tgl=('TGL PENGIRIMAN','min'),st=('STATUS PENGERJAAN','first'),kat=('KATEGORI PENJUALAN','first'),kec=('KECAMATAN','first')).reset_index()
     fv=fk.dropna(subset=['NO FAKTUR']).groupby('NO FAKTUR').agg(has=(c,lambda s:s.notna().any()),tgl=('TGL FAKTUR','min'),kat=('KATEGORI PENJUALAN','first')).reset_index()

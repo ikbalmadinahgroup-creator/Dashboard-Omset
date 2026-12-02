@@ -21,6 +21,20 @@ DASH_COLS = ['TGL FAKTUR','NO FAKTUR','KATEGORI PELANGGAN','ID PELANGGAN','NAMA 
              'KATEGORI PENJUALAN','KATEGORI BARANG','NAMA TEKNISI','NAMA TEKNISI (FINAL)','YANG MENYERAHKAN/MENJUAL',
              'KERUSAKAN UTAMA','MERK UNIT','TIPE UNIT','KODE BARANG','NAMA BARANG','HARGA BELI','QTY','@HARGA',
              'TOTAL HARGA','NAMA DEFAULT PENJUAL PELANGGAN FAKTUR PENJUALAN','KATEGORI PILAR']
+# Format export Accurate baru (mulai 3 Des 2026): judul kolom diganti dan bisa beda
+# antar cabang, mis. "NAMA LENGKAP ADMIN SESUAI KTP (2)", "NAMA TEKNISI SESUAI KTP (1)",
+# "NAMA PENJUAL (SALES RETAIL/CORPORATE/ADMIN) (2)". Petakan ke nama lama pakai kata kunci.
+def hdr_alias(h):
+    if h in DASH_COLS: return h
+    if h.startswith('NAMA DEFAULT PENJUAL'): return h
+    if 'ADMIN' in h and 'SESUAI KTP' in h: return 'NAMA ADMIN'
+    if h.startswith('KATEGORI PENJUALAN'): return 'KATEGORI PENJUALAN'
+    if 'TEKNISI' in h: return 'NAMA TEKNISI (FINAL)' if ('(3)' in h or 'FINAL' in h) else 'NAMA TEKNISI'
+    if h.startswith('NAMA PENJUAL') or h.startswith('YANG MENYERAHKAN'): return 'YANG MENYERAHKAN/MENJUAL'
+    if h.startswith('KERUSAKAN UTAMA'): return 'KERUSAKAN UTAMA'
+    if h.startswith('MERK UNIT'): return 'MERK UNIT'
+    if h.startswith('TIPE UNIT'): return 'TIPE UNIT'
+    return h
 EPOCH = datetime.datetime(1899,12,30)
 RECALC = '/mnt/skills/public/xlsx/scripts/recalc.py'
 
@@ -242,7 +256,7 @@ def read_branches(files, until=None):
         pos={}
         for i,h in enumerate(hdr):
             if h is None: continue
-            key='KATEGORI PILAR' if h.startswith('KATEGORI PILAR') else h
+            key='KATEGORI PILAR' if h.startswith('KATEGORI PILAR') else hdr_alias(h)
             pos.setdefault(key,i)
         missing_cols=[c for c in DASH_COLS if c not in pos and c!='KATEGORI PILAR']
         if missing_cols: sys.exit(f'Kolom tidak ditemukan di {f}: {missing_cols}')
