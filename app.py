@@ -4584,7 +4584,7 @@ if _GH_OK:
 else:
     st.sidebar.error(f"⚠️ Backup GitHub TIDAK AKTIF\n\n{_GH_MSG}")
 
-st.sidebar.caption("Versi app: 1 Des 2026 — tanggal acuan otomatis ke data terakhir saat awal bulan")
+st.sidebar.caption("Versi app: 15 Des 2026 — tanggal acuan = tanggal data terakhir")
 st.sidebar.markdown("## 📂 Upload Data")
 
 with st.sidebar.expander("📊 Data Omset (Faktur Penjualan)", expanded=False):
@@ -4793,8 +4793,8 @@ with filt_col1:
     # ter-update mengikuti sisa hari kuartal setiap hari dashboard dibuka -
     # tidak tergantung tanggal terakhir file Omset yang di-upload.
     default_date = date.today()
-    # Awal bulan baru (data bulan ini belum di-upload): pakai tanggal data
-    # terakhir supaya dashboard tidak menampilkan 0 semua.
+    # Tanggal acuan default = tanggal data terakhir (bukan hari ini),
+    # sesuai permintaan user 15 Des 2026.
     try:
         _last_dates = []
         if not df_main.empty:
@@ -4803,7 +4803,7 @@ with filt_col1:
             _last_dates.append(pd.to_datetime(df_walkin["Tanggal"]).max().date())
         if _last_dates:
             _last_data = max(_last_dates)
-            if (_last_data.year, _last_data.month) < (default_date.year, default_date.month):
+            if _last_data < default_date:
                 default_date = _last_data
     except Exception:
         pass
