@@ -335,6 +335,86 @@ wsr.column_dimensions['A'].width=2; wsr.column_dimensions['B'].width=5; wsr.colu
 for j in range(4,4+len(hdr2)-2): wsr.column_dimensions[L(j)].width=13
 wsr.column_dimensions[L(2+len(hdr2)-1)].width=24
 wsr.freeze_panes='D5'; wsr.sheet_view.showGridLines=True
+# ---------- Walk-in per Kategori (angka tetap) ----------
+def kat_grp(k):
+    k=str(k).upper().strip()
+    if k.startswith('SERVICE H'): return 'Service HP'
+    if k.startswith('SERVICE LAPTOP'): return 'Service Laptop'
+    if k.startswith('SERVICE'): return 'Service Lainnya'
+    if k in ('PENJUALAN HP','PENJUALAN HANDPHONE'): return 'Penjualan HP'
+    if k in ('PENJUALAN LAPTOP','PENJUALAN CPU'): return 'Penjualan Laptop/PC'
+    if k in ('PENJUALAN AKSESORIS','PENJUALAN SPAREPART'): return 'Aksesoris & Sparepart'
+    if 'SEWA' in k or 'PENYEWAAN' in k: return 'Sewa'
+    return 'Lainnya'
+KG=['Service HP','Service Laptop','Service Lainnya','Penjualan HP','Penjualan Laptop/PC','Aksesoris & Sparepart','Sewa','Lainnya']
+dk=df.assign(kg=df.kat.map(kat_grp))
+wk=wb.create_sheet('Walk-in per Kategori',1)
+wk['B1']='WALK-IN PER JENIS TRANSAKSI'; wk['B1'].font=fT
+wk['B2']=(f'Data s/d {last:%d %b %Y}. Kategori dari kolom KATEGORI PENJUALAN (DO / faktur tanpa DO). '
+          'Service Lainnya = CPU, printer, proyektor, smartwatch, earphone. Lainnya = scrap, other, kredit syariah, kosong.'); wk['B2'].font=fNote
+def put_table(r0,title,rows,hdr,fmt_pct_cols=(),total=True,first_w=None):
+    wk.cell(r0,2,title).font=Font(name=AR,bold=True,size=12)
+    for j,h in enumerate(hdr,2):
+        c=wk.cell(r0+1,j,h); c.font=fH; c.fill=pH; c.alignment=C; c.border=BR
+    wk.row_dimensions[r0+1].height=32
+    for i,rw in enumerate(rows):
+        for j,v in enumerate(rw,2):
+            c=wk.cell(r0+2+i,j,v); c.border=BR; c.font=fB; c.alignment=C if j>2 else Alignment(vertical='center')
+            if (j-2) in fmt_pct_cols: c.number_format='0.0%'
+            elif isinstance(v,(int,float)): c.number_format='#,##0' if isinstance(v,int) else '0.0'
+    end=r0+2+len(rows)
+    if total:
+        tv=['TOTAL']+[sum(r[k] for r in rows) if all(isinstance(r[k],(int,float)) for r in rows) else None for k in range(1,len(hdr))]
+        for j,v in enumerate(tv,2):
+            if (j-2) in fmt_pct_cols: v=1.0 if v is not None else None
+            c=wk.cell(end,j,v); c.font=fBb; c.fill=pSum; c.border=BR; c.alignment=C if j>2 else Alignment(vertical='center')
+            if (j-2) in fmt_pct_cols: c.number_format='0.0%'
+            elif isinstance(v,(int,float)): c.number_format='#,##0' if isinstance(v,int) else '0.0'
+        end+=1
+    return end+2
+# A. per kategori per bulan (semua cabang)
+nd={m:sum(_days(cb,m) for cb in cabs) for m in months}
+rowsA=[]
+for kg in KG:
+    x=dk[dk.kg==kg]; cnt=[int((x.tgl.dt.month==m).sum()) for m in months]
+    rowsA.append([kg]+cnt+[sum(cnt)]+[sum(cnt)/len(dk) if len(dk) else 0]+[round(cnt[-1-(2-(last.month-qm))]/ (nd[last.month]/len(cabs)),1) if nd[last.month] else 0])
+hdrA=['Kategori']+[f'{BULAN[m].title()}' for m in months]+['Total Kuartal','% dari walk-in','Rata-rata/hari per cabang '+BULAN[last.month].title()[:3]]
+# rata-rata per cabang per hari bulan berjalan: total kategori bulan berjalan / (hari x cabang)
+ci=last.month-qm
+for rw in rowsA: rw[-1]=round(rw[1+ci]/nd[last.month],2) if nd[last.month] else 0
+r=put_table(4,f'A. Semua cabang – jumlah walk-in per kategori per bulan',rowsA,hdrA,fmt_pct_cols=(5,))
+# B. per cabang x kategori, bulan berjalan dan kuartal
+for lab,sub in ((BULAN[last.month].title()+f' (s/d {last:%d %b})',dk[dk.tgl.dt.month==last.month]),('Kuartal (Okt – '+f'{last:%d %b})',dk)):
+    rowsB=[]
+    for cb in cabs:
+        y=sub[sub.cab==cb]; cnt=[int((y.kg==kg).sum()) for kg in KG]; t=sum(cnt)
+        rowsB.append([cb]+cnt+[t]+[ (cnt[0]+cnt[1]+cnt[2])/t if t else 0])
+    r=put_table(r,f'{"B" if "s/d" in lab else "C"}. Per cabang – {lab}',rowsB,['Cabang']+KG+['Total','% Service'],fmt_pct_cols=(10,))
+# D. harian semua cabang per kategori
+days=pd.date_range(qs,last); rowsD=[]
+g=dk.groupby(['tgl','kg']).size()
+for d in days:
+    cnt=[int(g.get((d,kg),0)) for kg in KG]; rowsD.append([d.to_pydatetime()]+cnt+[sum(cnt)])
+rD=r
+r=put_table(r,'D. Harian – semua cabang per kategori',rowsD,['Tanggal']+KG+['Total'])
+for i in range(len(rowsD)): wk.cell(rD+2+i,2).number_format='ddd, dd mmm yy'
+wk.column_dimensions['A'].width=2; wk.column_dimensions['B'].width=18
+for j in range(3,14): wk.column_dimensions[L(j)].width=13
+wk.freeze_panes='C4'; wk.sheet_view.showGridLines=True
+# E. data harian per cabang per kategori (bisa difilter)
+wh=wb.create_sheet('Data Harian Kategori',2)
+wh['B1']='DATA WALK-IN HARIAN PER CABANG PER KATEGORI'; wh['B1'].font=fT
+wh['B2']='Gunakan filter di baris judul untuk memilih cabang / tanggal / kategori.'; wh['B2'].font=fNote
+gh=dk.groupby(['tgl','cab','kg']).size().reset_index(name='n')
+gh['ci']=gh.cab.map({c:i for i,c in enumerate(cabs)}); gh['ki']=gh.kg.map({k:i for i,k in enumerate(KG)}); gh=gh.sort_values(['tgl','ci','ki'])
+for j,h in enumerate(['Tanggal','Bulan','Cabang','Kategori','Walk-in'],2):
+    c=wh.cell(4,j,h); c.font=fH; c.fill=pH; c.alignment=C; c.border=BR
+for i,x in enumerate(gh.itertuples(),5):
+    for j,v in enumerate([x.tgl.to_pydatetime(),BULAN[x.tgl.month].title(),x.cab,x.kg,int(x.n)],2):
+        c=wh.cell(i,j,v); c.font=fB; c.border=BR
+        if j==2: c.number_format='dd mmm yy'
+wh.auto_filter.ref=f'B4:F{4+len(gh)}'; wh.freeze_panes='B5'
+for col,wd in zip('ABCDEF',[2,12,11,15,22,10]): wh.column_dimensions[col].width=wd
 wb.move_sheet('Info',offset=3)
 wb.active=0
 for _w in wb.worksheets: _w.sheet_view.tabSelected=(_w.title=='Ringkasan Rata-rata')
