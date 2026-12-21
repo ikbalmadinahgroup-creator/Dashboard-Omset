@@ -374,7 +374,7 @@ CACHE_DATA_DIR = os.path.join(_RUNTIME_DATA_DIR, "_cache")
 # GitHub otomatis dianggap usang dan di-parse ulang dari Excel - bukan cuma
 # dipakai apa adanya walau isinya sudah tidak sesuai app.py yang baru.
 MAIN_DATA_SCHEMA_VERSION = 8
-WALKIN_SCHEMA_VERSION = 3
+WALKIN_SCHEMA_VERSION = 4
 
 
 def _cache_paths(name: str):
@@ -1394,19 +1394,75 @@ def _load_walkin_faktur(raw: pd.DataFrame, col_idx: dict, cabang) -> pd.DataFram
     df["fp"] = df["fp"].astype(str).str.strip()
     has_do = df.groupby("fp")["do"].apply(lambda s: s.notna().any() and (s.astype(str).str.strip() != "").any())
     tgl = df.groupby("fp")["tgl"].min()
-    langsung = [fp for fp, v in has_do.items() if not v]
-    if not langsung:
+    first_do = df.dropna(subset=["do"]).groupby("fp")["do"].first().astype(str).str.strip()
+    # Faktur MC = klaim garansi atas faktur MF sebelumnya (aturan user 21 Des 2026):
+    # tidak dihitung walk-in KALAU punya induk MF (nomor sama, cabang sama).
+    # Pengecekan induk dilakukan di _load_all_walkin_data_raw (lintas file Q3+Q4),
+    # jadi di sini faktur MC & nomor MF dikirim sebagai baris bantu.
+    is_mc = {fp: bool(_MC_RE.match(fp)) for fp in has_do.index}
+    rows = []
+    for fp, v in has_do.items():
+        t = to_date(tgl[fp])
+        if is_mc[fp]:
+            rows.append({"Cabang": cabang, "Tanggal": t, "NomorPengiriman": "FP|" + fp, "Sumber": "_MC",
+                         "Status": "", "Num": _fp_num(fp), "DO": first_do.get(fp) if v else None})
+        else:
+            if not _OTHER_PREFIX_RE.match(fp):
+                rows.append({"Cabang": cabang, "Tanggal": t, "NomorPengiriman": "MF|" + fp, "Sumber": "_MFNUM",
+                             "Status": "", "Num": _fp_num(fp), "DO": first_do.get(fp) if v else None})
+            elif v:
+                rows.append({"Cabang": cabang, "Tanggal": t, "NomorPengiriman": "XX|" + fp, "Sumber": "_DOREF",
+                             "Status": "", "Num": None, "DO": first_do.get(fp)})
+            if not v:
+                rows.append({"Cabang": cabang, "Tanggal": t, "NomorPengiriman": "FP|" + fp, "Sumber": "Beli Langsung",
+                             "Status": "", "Num": None, "DO": None})
+    if not rows:
         return pd.DataFrame()
-    out = pd.DataFrame({
-        "Cabang": cabang,
-        "Tanggal": [to_date(tgl[fp]) for fp in langsung],
-        "NomorPengiriman": ["FP|" + fp for fp in langsung],
-        "Sumber": "Beli Langsung",
-        "Status": "",
-    })
+    out = pd.DataFrame(rows)
     out["Tahun"] = out["Tanggal"].apply(lambda d: d.year if d else None)
     out["Bulan"] = out["Tanggal"].apply(lambda d: d.month if d else None)
     return out
+
+
+_MC_RE = re.compile(r"^\s*MC", re.I)
+_OTHER_PREFIX_RE = re.compile(r"^\s*(MC|OV|BN|AR)", re.I)
+
+
+def _fp_num(fp):
+    m = re.findall(r"(\d{3,})", str(fp))
+    return m[-1] if m else None
+
+
+def _apply_mc_rule(combined: pd.DataFrame) -> pd.DataFrame:
+    """Buang walk-in dari faktur MC yang punya induk MF (nomor sama, cabang sama):
+    - MC tanpa DO: tidak dihitung (kalau tanpa induk -> tetap 1 walk-in 'Beli Langsung');
+    - MC dengan DO: DO-nya tidak dihitung, kecuali DO itu juga dipakai faktur non-MC."""
+    if "Sumber" not in combined.columns:
+        return combined
+    helper = combined["Sumber"].isin(["_MC", "_MFNUM", "_DOREF"])
+    mc = combined[combined["Sumber"] == "_MC"]
+    mfn = combined[combined["Sumber"] == "_MFNUM"]
+    nonmc_do = combined[combined["Sumber"].isin(["_MFNUM", "_DOREF"])].dropna(subset=["DO"])
+    base = combined[~helper].copy()
+    if mc.empty:
+        return base
+    mf_keys = set(zip(mfn["Cabang"], mfn["Num"]))
+    nonmc_do_keys = set(zip(nonmc_do["Cabang"], nonmc_do["DO"].astype(str).str.strip()))
+    mc = mc.drop_duplicates(subset=["Cabang", "NomorPengiriman"])
+    induk = [(c, n) in mf_keys for c, n in zip(mc["Cabang"], mc["Num"])]
+    mc = mc.assign(_induk=induk)
+    # MC tanpa induk & tanpa DO -> tetap walk-in (beli langsung)
+    keep_mc = mc[(~mc["_induk"]) & (mc["DO"].isna())]
+    if not keep_mc.empty:
+        base = pd.concat([base, keep_mc.assign(Sumber="Beli Langsung").drop(columns=["_induk"])], ignore_index=True)
+    # MC dengan induk & DO sendiri -> DO dibuang dari hitungan
+    drop_do = {(c, str(d).strip()) for c, d, i in zip(mc["Cabang"], mc["DO"], mc["_induk"])
+               if i and d is not None and str(d).strip() and (c, str(d).strip()) not in nonmc_do_keys}
+    if drop_do:
+        is_do = base["Sumber"] == "Pesanan (DO)"
+        k = list(zip(base["Cabang"], base["NomorPengiriman"].astype(str).str.strip()))
+        base = base[~(is_do & pd.Series([x in drop_do for x in k], index=base.index))]
+    return base.drop(columns=[c for c in ["Num", "DO"] if c in base.columns])
 
 
 @st.cache_data(show_spinner=False)
@@ -1470,6 +1526,7 @@ def _load_all_walkin_data_raw() -> pd.DataFrame:
         return pd.DataFrame()
     combined = pd.concat(frames, ignore_index=True)
     combined = combined.dropna(subset=["Cabang", "Tanggal"])
+    combined = _apply_mc_rule(combined)
     # DO yang sama tapi tanggalnya beda (muncul lagi di export kuartal berikutnya)
     # = kunjungan baru -> dihitung per (Cabang, Nomor, Tanggal).
     combined = combined.drop_duplicates(subset=["Cabang", "NomorPengiriman", "Tanggal"])

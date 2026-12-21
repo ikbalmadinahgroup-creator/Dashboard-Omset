@@ -13,7 +13,7 @@ BULAN={1:'JANUARI',2:'FEBRUARI',3:'MARET',4:'APRIL',5:'MEI',6:'JUNI',7:'JULI',8:
 HARI=['Senin','Selasa','Rabu','Kamis','Jumat','Sabtu','Minggu']
 
 # ---------- data ----------
-recs=[]; missing=[]
+recs=[]; missing=[]; MC_STAT={}
 for code,name in CAB.items():
     fd=glob.glob(f'{SRC}/rincian_pengiriman_pesanan_{code}*'); ff=glob.glob(f'{SRC}/rincian_faktur_penjualan_{code}*')
     if not fd or not ff: missing.append(name); continue
@@ -23,6 +23,23 @@ for code,name in CAB.items():
     for _d in (do,fk):
         _d.rename(columns={x:'KATEGORI PENJUALAN' for x in _d.columns if str(x).upper().startswith('KATEGORI PENJUALAN') and x!='KATEGORI PENJUALAN'},inplace=True)
     c=[x for x in fk.columns if 'Pengiriman' in str(x) and ('Nomor' in str(x) or 'No' in str(x).split())][0]
+    # Faktur MC (klaim garansi atas faktur MF sebelumnya) tidak dihitung walk-in
+    # kalau punya induk MF (nomor sama, cabang sama; dicari di semua file faktur cabang ini).
+    import re as _re
+    def _num(x):
+        m=_re.findall(r'(\d{3,})',str(x)); return m[-1] if m else None
+    _mfnum=set()
+    for _f in ff:
+        _n=pd.read_excel(_f,usecols=['NO FAKTUR'])['NO FAKTUR'].dropna().astype(str).str.strip()
+        _mfnum|=set(_n[~_n.str.upper().str.match(r'^\s*(MC|OV|BN|AR)')].map(_num))
+    fk['NO FAKTUR']=fk['NO FAKTUR'].astype(str).str.strip().replace('nan',None)
+    _ismc=fk['NO FAKTUR'].fillna('').str.upper().str.match(r'^\s*MC')
+    _induk=_ismc & fk['NO FAKTUR'].map(_num).isin(_mfnum)
+    _nonmc_do=set(fk.loc[~_ismc,c].dropna().astype(str).str.strip())
+    _drop_do={x for x in fk.loc[_induk,c].dropna().astype(str).str.strip() if x not in _nonmc_do}
+    MC_STAT[name]=(int(fk.loc[_ismc,'NO FAKTUR'].nunique()),int(fk.loc[_induk,'NO FAKTUR'].nunique()),len(_drop_do))
+    fk=fk[~_induk]
+    do=do[~do['NOMOR PENGIRIMAN PESANAN'].astype(str).str.strip().isin(_drop_do)]
     dov=do.dropna(subset=['NOMOR PENGIRIMAN PESANAN']).groupby('NOMOR PENGIRIMAN PESANAN').agg(tgl=('TGL PENGIRIMAN','min'),st=('STATUS PENGERJAAN','first'),kat=('KATEGORI PENJUALAN','first'),kec=('KECAMATAN','first')).reset_index()
     fv=fk.dropna(subset=['NO FAKTUR']).groupby('NO FAKTUR').agg(has=(c,lambda s:s.notna().any()),tgl=('TGL FAKTUR','min'),kat=('KATEGORI PENJUALAN','first')).reset_index()
     for r in dov.itertuples(): recs.append((name,pd.Timestamp(r.tgl).normalize(),'DO',str(r.st).upper(),str(r.kat).upper(),r.kec))
@@ -63,10 +80,11 @@ wi['B9']='Cara hitung walk-in'; wi['B9'].font=fBb
 notes=['1 nomor Pengiriman Pesanan (DO) = 1 walk-in, di tanggal pesanan dibuat. Semua status dihitung, termasuk CANCEL / PENDING / CLAIM.',
        'Faktur yang punya nomor DO tidak dihitung lagi (konsumen yang sama saat ambil unit).',
        'Faktur tanpa DO = 1 walk-in per nomor faktur (konsumen datang & langsung beli), di tanggal faktur.',
+       'Faktur MC (klaim garansi atas faktur sebelumnya) TIDAK dihitung walk-in bila punya induk faktur MF (nomor sama, cabang sama). MC tanpa induk tetap dihitung.',
        'Sumber: file Rincian Pengiriman Pesanan + Rincian Faktur Penjualan (format walk-in) per cabang. Angka harian diisi dari file export (biru); total, rata-rata & status pakai rumus.',
        'Target / hari (sel kuning C7) bisa diubah — sheet Rekap & Strategi ikut menyesuaikan status.']
 for i,n in enumerate(notes,10): wi[f'B{i}']='• '+n; wi[f'B{i}'].font=fB; wi[f'B{i}'].alignment=Lw; wi.merge_cells(f'B{i}:H{i}'); wi.row_dimensions[i].height=30
-if missing: wi['B16']='File belum ada untuk: '+', '.join(missing); wi['B16'].font=Font(name=AR,color='DC2626',bold=True)
+if missing: wi['B17']='File belum ada untuk: '+', '.join(missing); wi['B17'].font=Font(name=AR,color='DC2626',bold=True)
 wi.column_dimensions['A'].width=2; wi.column_dimensions['B'].width=36; wi.column_dimensions['C'].width=26
 for c in 'DEFGH': wi.column_dimensions[c].width=14
 HARI_BERJALAN="Info!$C$6"; TGT="Info!$C$7"; LAST="Info!$C$5"
@@ -283,3 +301,4 @@ wb.move_sheet('Info',offset=3)
 wb.active=0
 wb.save(OUT)
 print('saved',OUT,'last',last.date(),'below',[b[0] for b in below],'watch',[w[0] for w in watch],'missing',missing)
+print('MC (total, ber-induk, DO dibuang):',MC_STAT)
