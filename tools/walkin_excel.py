@@ -297,8 +297,47 @@ for k,(a,b) in enumerate(umum):
 widths={'A':2,'B':20,'C':11,'D':11,'E':11,'F':10,'G':11,'H':40,'I':34,'J':48,'K':48,'L':26}
 for k,v in widths.items(): ws.column_dimensions[k].width=v
 ws.freeze_panes='C5'
+# ---------- Ringkasan Rata-rata (angka tetap, langsung terlihat tanpa hitung rumus) ----------
+wsr=wb.create_sheet('Ringkasan Rata-rata',0)
+wsr['B1']='RINGKASAN RATA-RATA WALK-IN PER CABANG'; wsr['B1'].font=fT
+wsr['B2']=f'Data s/d {last:%d %b %Y}. Rata-rata per hari dibulatkan ke atas. Target {TARGET:g} walk-in/hari/cabang. Faktur MC yang punya induk MF tidak dihitung.'; wsr['B2'].font=fNote
+mon_lab=[BULAN[m].title() for m in months]
+hdr2=['No','Cabang']+[f'Walk-in {x}' for x in mon_lab]+['Total Kuartal']+[f'Rata-rata/hari {x}' for x in mon_lab]+['Rata-rata/hari Kuartal','Target/hari',f'Status {mon_lab[last.month-qm]}']
+for j,h in enumerate(hdr2,2):
+    c=wsr.cell(4,j,h); c.font=fH; c.fill=pH; c.alignment=C; c.border=BR
+wsr.row_dimensions[4].height=42
+def _days(cb,m):
+    st=max(pd.Timestamp(qs.year,m,1),BUKA.get(cb,qs)); en=min(pd.Timestamp(qs.year,m,1)+pd.offsets.MonthEnd(0),last)
+    return max(0,(en-st).days+1)
+rowsR=[]
+for cb in cabs:
+    sub=df[df.cab==cb]; tots=[int((sub.tgl.dt.month==m).sum()) for m in months]; ds=[_days(cb,m) for m in months]
+    avg=[math.ceil(t/d) if d else None for t,d in zip(tots,ds)]; qd=sum(ds)
+    rowsR.append([cb]+tots+[sum(tots)]+avg+[math.ceil(sum(tots)/qd) if qd else None])
+cur_i=last.month-qm
+rowsR.sort(key=lambda r:-(r[5+cur_i] or 0))
+for i,rw in enumerate(rowsR):
+    r=5+i; vals=[i+1]+rw+[TARGET,('ON TARGET' if (rw[5+cur_i] or 0)>=TARGET else 'DI BAWAH TARGET')]
+    for j,v in enumerate(vals,2):
+        c=wsr.cell(r,j,v); c.border=BR; c.font=fBb if j==3 else fB; c.alignment=C if j!=3 else Alignment(vertical='center')
+        if isinstance(v,(int,float)) and j>3: c.number_format='#,##0'
+    sc=wsr.cell(r,2+len(vals)-1); sc.font=Font(name=AR,bold=True,color='C00000' if vals[-1]!='ON TARGET' else '375623')
+rT2=5+len(rowsR)
+allt=[sum(r[1+k] for r in rowsR) for k in range(3)]
+cabdays=[sum(_days(cb,m) for cb in cabs) for m in months]
+tot_vals=['','SEMUA CABANG (rata-rata per cabang)']+allt+[sum(allt)]+[round(t/d,1) if d else None for t,d in zip(allt,cabdays)]+[round(sum(allt)/sum(cabdays),1),TARGET,f"{sum(1 for r in rowsR if (r[5+cur_i] or 0)>=TARGET)} dari {len(rowsR)} cabang on target"]
+for j,v in enumerate(tot_vals,2):
+    c=wsr.cell(rT2,j,v); c.font=fBb; c.fill=pSum; c.border=BR; c.alignment=C if j!=3 else Alignment(vertical='center')
+    if isinstance(v,int): c.number_format='#,##0'
+    elif isinstance(v,float): c.number_format='0.0'
+wsr.cell(rT2+2,2,'Catatan: rata-rata/hari = total walk-in bulan itu ÷ jumlah hari s/d data terakhir (Cimanggis dihitung mulai 17 Okt 2026, tanggal buka toko). Baris semua cabang = rata-rata per cabang per hari (desimal).').font=fNote
+wsr.column_dimensions['A'].width=2; wsr.column_dimensions['B'].width=5; wsr.column_dimensions['C'].width=16
+for j in range(4,4+len(hdr2)-2): wsr.column_dimensions[L(j)].width=13
+wsr.column_dimensions[L(2+len(hdr2)-1)].width=24
+wsr.freeze_panes='D5'; wsr.sheet_view.showGridLines=True
 wb.move_sheet('Info',offset=3)
 wb.active=0
+for _w in wb.worksheets: _w.sheet_view.tabSelected=(_w.title=='Ringkasan Rata-rata')
 wb.save(OUT)
 print('saved',OUT,'last',last.date(),'below',[b[0] for b in below],'watch',[w[0] for w in watch],'missing',missing)
 print('MC (total, ber-induk, DO dibuang):',MC_STAT)
