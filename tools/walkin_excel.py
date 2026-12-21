@@ -350,7 +350,7 @@ KG=['Service HP','Service Laptop','Service Lainnya','Penjualan HP','Penjualan La
 dk=df.assign(kg=df.kat.map(kat_grp))
 wk=wb.create_sheet('Walk-in per Kategori',1)
 wk['B1']='WALK-IN PER JENIS TRANSAKSI'; wk['B1'].font=fT
-wk['B2']=(f'Data s/d {last:%d %b %Y}. Kategori dari kolom KATEGORI PENJUALAN (DO / faktur tanpa DO). '
+wk['B2']=(f'Data s/d {last:%d %b %Y}. Rata-rata per hari ditulis 1 desimal (kategori kecil bisa < 1/hari). Kategori dari kolom KATEGORI PENJUALAN (DO / faktur tanpa DO). '
           'Service Lainnya = CPU, printer, proyektor, smartwatch, earphone. Lainnya = scrap, other, kredit syariah, kosong.'); wk['B2'].font=fNote
 def put_table(r0,title,rows,hdr,fmt_pct_cols=(),total=True,first_w=None):
     wk.cell(r0,2,title).font=Font(name=AR,bold=True,size=12)
@@ -383,13 +383,43 @@ hdrA=['Kategori']+[f'{BULAN[m].title()}' for m in months]+['Total Kuartal','% da
 ci=last.month-qm
 for rw in rowsA: rw[-1]=round(rw[1+ci]/nd[last.month],2) if nd[last.month] else 0
 r=put_table(4,f'A. Semua cabang – jumlah walk-in per kategori per bulan',rowsA,hdrA,fmt_pct_cols=(5,))
+# A2. rata-rata per hari per kategori
+ndays={m:max(0,(min(pd.Timestamp(qs.year,m,1)+pd.offsets.MonthEnd(0),last)-pd.Timestamp(qs.year,m,1)).days+1) for m in months}
+qdays=sum(ndays.values()); qcab=sum(nd.values())
+rowsA2=[]
+for kg in KG:
+    x=dk[dk.kg==kg]; cnt=[int((x.tgl.dt.month==m).sum()) for m in months]
+    rowsA2.append([kg]+[round(c/ndays[m],1) if ndays[m] else 0 for c,m in zip(cnt,months)]+[round(sum(cnt)/qdays,1)]
+                  +[round(c/nd[m],1) if nd[m] else 0 for c,m in zip(cnt,months)]+[round(sum(cnt)/qcab,1)])
+tot=[int((dk.tgl.dt.month==m).sum()) for m in months]
+rowsA2.append(['TOTAL']+[round(c/ndays[m],1) if ndays[m] else 0 for c,m in zip(tot,months)]+[round(sum(tot)/qdays,1)]
+              +[round(c/nd[m],1) if nd[m] else 0 for c,m in zip(tot,months)]+[round(sum(tot)/qcab,1)])
+hdrA2=['Kategori']+[f'Semua cabang/hari {BULAN[m].title()[:3]}' for m in months]+['Semua cabang/hari Kuartal']+[f'Per cabang/hari {BULAN[m].title()[:3]}' for m in months]+['Per cabang/hari Kuartal']
+r=put_table(r,'A2. Rata-rata walk-in PER HARI per kategori (semua cabang digabung, dan rata-rata satu cabang)',rowsA2,hdrA2,total=False)
+_tr=r-3
+for j in range(2,2+len(hdrA2)):
+    c=wk.cell(_tr,j); c.font=fBb; c.fill=pSum
 # B. per cabang x kategori, bulan berjalan dan kuartal
 for lab,sub in ((BULAN[last.month].title()+f' (s/d {last:%d %b})',dk[dk.tgl.dt.month==last.month]),('Kuartal (Okt – '+f'{last:%d %b})',dk)):
     rowsB=[]
     for cb in cabs:
         y=sub[sub.cab==cb]; cnt=[int((y.kg==kg).sum()) for kg in KG]; t=sum(cnt)
         rowsB.append([cb]+cnt+[t]+[ (cnt[0]+cnt[1]+cnt[2])/t if t else 0])
-    r=put_table(r,f'{"B" if "s/d" in lab else "C"}. Per cabang – {lab}',rowsB,['Cabang']+KG+['Total','% Service'],fmt_pct_cols=(10,))
+    r=put_table(r,f'{"B" if "s/d" in lab else "C"}. Per cabang – {lab} (jumlah walk-in)',rowsB,['Cabang']+KG+['Total','% Service'],fmt_pct_cols=(10,))
+    # rata-rata per hari per kategori per cabang
+    is_m="s/d" in lab
+    rowsB2=[]
+    for cb in cabs:
+        y=sub[sub.cab==cb]; dd=_days(cb,last.month) if is_m else sum(_days(cb,m) for m in months)
+        cnt=[int((y.kg==kg).sum()) for kg in KG]
+        rowsB2.append([cb]+[round(c/dd,1) if dd else 0 for c in cnt]+[round(sum(cnt)/dd,1) if dd else 0])
+    ddall=nd[last.month] if is_m else qcab
+    cntall=[int((sub.kg==kg).sum()) for kg in KG]
+    rowsB2.append(['RATA-RATA CABANG']+[round(c/ddall,1) for c in cntall]+[round(sum(cntall)/ddall,1)])
+    r=put_table(r,f'{"B2" if is_m else "C2"}. Per cabang – {lab} (RATA-RATA PER HARI)',rowsB2,['Cabang']+KG+['Total/hari'],total=False)
+    _tr=r-3
+    for j in range(2,2+len(KG)+2):
+        c=wk.cell(_tr,j); c.font=fBb; c.fill=pSum
 # D. harian semua cabang per kategori
 days=pd.date_range(qs,last); rowsD=[]
 g=dk.groupby(['tgl','kg']).size()
