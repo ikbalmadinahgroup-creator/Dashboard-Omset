@@ -1,5 +1,5 @@
 """Buat Dashboard Walk-in MFlash (Excel) dari folder data/walkin.
-Usage: python3 walkin_excel.py <folder data/walkin> <output.xlsx> [target_per_hari=22]"""
+Usage: python3 walkin_excel.py <folder data/walkin> <output.xlsx> [target_per_hari=25]"""
 import sys,glob,math,datetime,warnings; warnings.filterwarnings('ignore')
 import pandas as pd
 from openpyxl import Workbook
@@ -7,7 +7,7 @@ from openpyxl.styles import Font,PatternFill,Alignment,Border,Side
 from openpyxl.formatting.rule import CellIsRule,FormulaRule
 from openpyxl.utils import get_column_letter as L
 
-SRC,OUT=sys.argv[1],sys.argv[2]; TARGET=float(sys.argv[3]) if len(sys.argv)>3 else 22
+SRC,OUT=sys.argv[1],sys.argv[2]; TARGET=float(sys.argv[3]) if len(sys.argv)>3 else 25
 CAB={'001':'KLENDER','002':'CEGER','003':'BINTARA','004':'RADJIMAN','005':'JATIMULYA','006':'DRAMAGA','007':'CONDET','008':'JATIBENING','009':'SAWANGAN','010':'WARBONG','011':'CINERE','012':'CIBINONG','013':'KARAWANG','014':'JATIWARINGIN','015':'CIKAMPEK','016':'CILANGKAP','017':'PEJATEN','018':'CIBUBUR','019':'CIMANGGIS'}
 BULAN={1:'JANUARI',2:'FEBRUARI',3:'MARET',4:'APRIL',5:'MEI',6:'JUNI',7:'JULI',8:'AGUSTUS',9:'SEPTEMBER',10:'OKTOBER',11:'NOVEMBER',12:'DESEMBER'}
 HARI=['Senin','Selasa','Rabu','Kamis','Jumat','Sabtu','Minggu']
