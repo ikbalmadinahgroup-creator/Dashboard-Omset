@@ -374,7 +374,7 @@ CACHE_DATA_DIR = os.path.join(_RUNTIME_DATA_DIR, "_cache")
 # GitHub otomatis dianggap usang dan di-parse ulang dari Excel - bukan cuma
 # dipakai apa adanya walau isinya sudah tidak sesuai app.py yang baru.
 MAIN_DATA_SCHEMA_VERSION = 8
-WALKIN_SCHEMA_VERSION = 4
+WALKIN_SCHEMA_VERSION = 5
 
 
 def _cache_paths(name: str):
@@ -1466,7 +1466,7 @@ def _apply_mc_rule(combined: pd.DataFrame) -> pd.DataFrame:
 
 
 @st.cache_data(show_spinner=False)
-def _load_walkin_data_cached(path: str, mtime: float, size: int) -> pd.DataFrame:
+def _load_walkin_data_cached(path: str, mtime: float, size: int, loader_version: int = 0) -> pd.DataFrame:
     """Wrapper cache untuk loader Walk-in (path+mtime+size sebagai key) supaya
     file yang belum berubah tidak diparse ulang di setiap rerun."""
     return load_walkin_data(path)
@@ -1504,7 +1504,12 @@ def load_all_walkin_data() -> pd.DataFrame:
     return _apply_branch_open(_load_all_walkin_data_raw())
 
 
+_WALKIN_LOAD_LOG = {"ok": [], "kosong": [], "gagal": []}
+
+
 def _load_all_walkin_data_raw() -> pd.DataFrame:
+    for _k in _WALKIN_LOAD_LOG:
+        _WALKIN_LOAD_LOG[_k] = []
     if not os.path.isdir(WALKIN_DATA_DIR):
         return pd.DataFrame()
     cached = _load_cached_combined(WALKIN_DATA_DIR, "walkin_combined", required_cols=["Sumber"], schema_version=WALKIN_SCHEMA_VERSION)
@@ -1517,10 +1522,14 @@ def _load_all_walkin_data_raw() -> pd.DataFrame:
         fpath = os.path.join(WALKIN_DATA_DIR, fname)
         try:
             stat_ = os.stat(fpath)
-            df = _load_walkin_data_cached(fpath, stat_.st_mtime, stat_.st_size)
+            df = _load_walkin_data_cached(fpath, stat_.st_mtime, stat_.st_size, WALKIN_SCHEMA_VERSION)
             if not df.empty:
                 frames.append(df)
-        except Exception:
+                _WALKIN_LOAD_LOG["ok"].append(fname)
+            else:
+                _WALKIN_LOAD_LOG["kosong"].append(fname)
+        except Exception as e:
+            _WALKIN_LOAD_LOG["gagal"].append(f"{fname}: {type(e).__name__} {e}"[:200])
             continue
     if not frames:
         return pd.DataFrame()
@@ -4641,7 +4650,7 @@ if _GH_OK:
 else:
     st.sidebar.error(f"⚠️ Backup GitHub TIDAK AKTIF\n\n{_GH_MSG}")
 
-st.sidebar.caption("Versi app: 15 Des 2026 — tanggal acuan = tanggal data terakhir")
+st.sidebar.caption("Versi app: 22 Des 2026 — cek data walk-in + aturan MC")
 st.sidebar.markdown("## 📂 Upload Data")
 
 with st.sidebar.expander("📊 Data Omset (Faktur Penjualan)", expanded=False):
@@ -5297,6 +5306,19 @@ with tab4:
                 except Exception as e:
                     st.error(f"Gagal membuat export PDF detail bulanan: {e}")
 
+            with st.expander("Cek data walk-in (file terbaca & sumber)"):
+                try:
+                    _src = df_walkin["Sumber"].value_counts().to_dict() if "Sumber" in df_walkin.columns else {}
+                    _nf = [f for f in os.listdir(WALKIN_DATA_DIR) if f.lower().endswith((".xlsx", ".xls"))]
+                    st.write({"file di folder walk-in": len(_nf),
+                              "file faktur": sum("faktur" in f for f in _nf),
+                              "file pengiriman": sum("pengiriman" in f for f in _nf),
+                              "baris per sumber": _src,
+                              "tanggal data terakhir": str(df_walkin["Tanggal"].max()) if not df_walkin.empty else "-"})
+                    if _WALKIN_LOAD_LOG["gagal"] or _WALKIN_LOAD_LOG["kosong"]:
+                        st.warning({"gagal dibaca": _WALKIN_LOAD_LOG["gagal"], "kosong": _WALKIN_LOAD_LOG["kosong"]})
+                except Exception as e:
+                    st.write(f"cek gagal: {e}")
             with st.expander("Rincian: Pesanan (DO) vs Beli Langsung per bulan"):
                 det = wk_month.copy()
                 det["Bulan"] = det["Bulan"].apply(lambda b: BULAN_ID.get(int(b), str(b)))
