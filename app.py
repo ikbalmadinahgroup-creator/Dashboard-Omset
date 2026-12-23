@@ -50,6 +50,7 @@ import hashlib
 import io
 import os
 import re
+import math
 from datetime import datetime, date, timedelta
 
 import matplotlib
@@ -542,6 +543,22 @@ def format_number(v) -> str:
     except (TypeError, ValueError):
         return "0"
     return f"{v:,.0f}".replace(",", ".")
+
+
+def _ceil_avg(v) -> int:
+    """Rata-rata walk-in per hari SELALU dibulatkan ke atas (aturan user):
+    20,4 -> 21, 30,8 -> 31. Toleransi kecil supaya 21,0000001 tidak jadi 22."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return 0
+    if v != v:
+        return 0
+    return int(math.ceil(v - 1e-9))
+
+
+def format_avg(v) -> str:
+    return format_number(_ceil_avg(v))
 
 
 def format_decimal(v, digits=1) -> str:
@@ -1795,7 +1812,7 @@ def render_walkin_table_html(df_summary: pd.DataFrame, overall_avg: float) -> st
         if has_rata2:
             rata2_cell = (
                 f'<td style="padding:8px 12px;border:1px solid #e5e7eb;text-align:right;color:#374151;">'
-                f'{format_number(r["RataRataPerHari"])}</td>'
+                f'{format_avg(r["RataRataPerHari"])}</td>'
             )
         ach_cell = ""
         if has_ach:
@@ -1820,7 +1837,7 @@ def render_walkin_table_html(df_summary: pd.DataFrame, overall_avg: float) -> st
         overall_avg_per_hari = float(df_summary["RataRataPerHari"].mean())
         rata2_summary_cell = (
             f'<td style="padding:8px 12px;border:1px solid #e5e7eb;border-top:2px solid #0f766e;'
-            f'text-align:right;color:#0f766e;font-weight:800;">{format_number(overall_avg_per_hari)}</td>'
+            f'text-align:right;color:#0f766e;font-weight:800;">{format_avg(overall_avg_per_hari)}</td>'
         )
     ach_summary_cell = ""
     if has_ach:
@@ -1887,10 +1904,10 @@ def generate_walkin_table_image(df_summary: pd.DataFrame, title: str = "Walk-in 
         ax.text(0.5, 0.5, "Tidak ada data", ha="center", va="center")
     else:
         if has_rata2:
-            table_data = [[r["Cabang"], format_number(r["TotalWalkin"]), format_number(r["RataRataPerHari"])] for _, r in df_summary.iterrows()]
+            table_data = [[r["Cabang"], format_number(r["TotalWalkin"]), format_avg(r["RataRataPerHari"])] for _, r in df_summary.iterrows()]
             col_labels = ["Cabang", "Total\nWalk-in", "Rata-rata\n/ Hari"]
             overall_avg_per_hari = float(df_summary["RataRataPerHari"].mean())
-            summary_row_vals = ["RATA-RATA", format_number(overall_avg), format_number(overall_avg_per_hari)]
+            summary_row_vals = ["RATA-RATA", format_number(overall_avg), format_avg(overall_avg_per_hari)]
         else:
             table_data = [[r["Cabang"], format_number(r["TotalWalkin"])] for _, r in df_summary.iterrows()]
             col_labels = ["Cabang", "Total\nWalk-in"]
@@ -2019,13 +2036,13 @@ def generate_walkin_table_pdf(df_summary: pd.DataFrame, title: str = "Walk-in pe
         for _, r in df_summary.iterrows():
             row = [str(r["Cabang"]), format_number(r["TotalWalkin"])]
             if has_rata2:
-                row.append(format_number(r["RataRataPerHari"]))
+                row.append(format_avg(r["RataRataPerHari"]))
             if has_ach:
                 row += [f"{format_decimal(r['Pencapaian'])}%", _walkin_status_label(r["Kategori"])]
             data.append(row)
         overall_avg_per_hari = float(df_summary["RataRataPerHari"].mean()) if has_rata2 else None
         summary_row = ["RATA-RATA SELURUH CABANG", format_number(overall_avg)] + (
-            [format_number(overall_avg_per_hari)] if has_rata2 else []
+            [format_avg(overall_avg_per_hari)] if has_rata2 else []
         )
         if has_ach:
             avg_pencapaian_pdf = float(df_summary["Pencapaian"].mean())
@@ -2132,7 +2149,7 @@ def render_walkin_achievement_html(df_ach: pd.DataFrame, target_per_hari: float 
         bar_w = max(0, min(100, pct))
         rows_html += f"""<tr style="background:{bg};">
         <td style="padding:8px 12px;border:1px solid #e5e7eb;">{r['Cabang']}</td>
-        <td style="padding:8px 12px;border:1px solid #e5e7eb;text-align:right;color:#374151;">{format_number(r['RataRataPerHari'])}</td>
+        <td style="padding:8px 12px;border:1px solid #e5e7eb;text-align:right;color:#374151;">{format_avg(r['RataRataPerHari'])}</td>
         <td style="padding:8px 12px;border:1px solid #e5e7eb;text-align:right;color:#374151;">{format_number(target_per_hari)}</td>
         <td style="padding:8px 12px;border:1px solid #e5e7eb;">
             <div style="display:flex;align-items:center;gap:8px;">
@@ -2223,7 +2240,7 @@ def generate_walkin_excel(df_summary: pd.DataFrame, wk_month: pd.DataFrame, df_a
     overall_avg = _walkin_overall_avg(df_summary)
     r = start_row + 1
     for i, (_, row) in enumerate(df_summary.iterrows()):
-        vals = [row["Cabang"], int(row["TotalWalkin"])] + ([int(round(float(row["RataRataPerHari"])))] if has_rata2 else [])
+        vals = [row["Cabang"], int(row["TotalWalkin"])] + ([_ceil_avg(row["RataRataPerHari"])] if has_rata2 else [])
         for j, v in enumerate(vals, start=1):
             c = ws1.cell(row=r, column=j, value=v)
             c.border = border_all
@@ -2237,7 +2254,7 @@ def generate_walkin_excel(df_summary: pd.DataFrame, wk_month: pd.DataFrame, df_a
         r += 1
     if has_rata2:
         overall_avg_per_hari = float(df_summary["RataRataPerHari"].mean())
-        vals = ["RATA-RATA SELURUH CABANG", int(round(overall_avg))] + ([int(round(overall_avg_per_hari))] if has_rata2 else [])
+        vals = ["RATA-RATA SELURUH CABANG", int(round(overall_avg))] + ([_ceil_avg(overall_avg_per_hari)] if has_rata2 else [])
         for j, v in enumerate(vals, start=1):
             c = ws1.cell(row=r, column=j, value=v)
             c.border = border_all
@@ -2264,7 +2281,7 @@ def generate_walkin_excel(df_summary: pd.DataFrame, wk_month: pd.DataFrame, df_a
     r = start_row2 + 1
     for _, row in df_ach.iterrows():
         kat = row["Kategori"]
-        vals = [row["Cabang"], int(round(float(row["RataRataPerHari"]))), int(round(float(row["Target"]))),
+        vals = [row["Cabang"], _ceil_avg(row["RataRataPerHari"]), int(round(float(row["Target"]))),
                 round(float(row["Pencapaian"]), 1), _walkin_status_label(kat)]
         for j, v in enumerate(vals, start=1):
             c = ws2.cell(row=r, column=j, value=v)
@@ -4680,7 +4697,7 @@ if _GH_OK:
 else:
     st.sidebar.error(f"⚠️ Backup GitHub TIDAK AKTIF\n\n{_GH_MSG}")
 
-st.sidebar.caption("Versi app: 23 Des 2026 — perbaikan download file besar dari GitHub")
+st.sidebar.caption("Versi app: 24 Des 2026 — rata-rata walk-in dibulatkan ke atas")
 st.sidebar.markdown("## 📂 Upload Data")
 
 with st.sidebar.expander("📊 Data Omset (Faktur Penjualan)", expanded=False):
@@ -5136,7 +5153,7 @@ with tab4:
         _walkin_last_data = _walkin_effective_last_date(df_walkin, tanggal_acuan)
         st.markdown(
             f"**Rata-rata Walk-in seluruh cabang:** {format_number(overall_avg)} "
-            f"&nbsp;|&nbsp; **Rata-rata per hari seluruh cabang ({BULAN_ID.get(tanggal_acuan.month, '')}):** {format_number(overall_avg_per_hari)}"
+            f"&nbsp;|&nbsp; **Rata-rata per hari seluruh cabang ({BULAN_ID.get(tanggal_acuan.month, '')}):** {format_avg(overall_avg_per_hari)}"
         )
         st.caption(
             f"Total Walk-in = kumulatif kuartal berjalan ({quarter_period_label}). "
@@ -5222,10 +5239,11 @@ with tab4:
             tbl_wk_avg = wk_weekly.pivot_table(index="Cabang", columns="Minggu", values="RataRataPerHari", aggfunc="sum", fill_value=0)
             tbl_wk_avg = tbl_wk_avg.reindex(columns=minggu_list)
             tbl_wk_avg.columns = minggu_labels
-            tbl_wk_avg = tbl_wk_avg.round(0).astype(int)
             tbl_wk_avg = tbl_wk_avg.reset_index()
             tbl_wk_avg = _walkin_ordered(tbl_wk_avg)
-            rata2_wk_row = tbl_wk_avg.drop(columns=["Cabang"]).mean().round(0).astype(int)
+            rata2_wk_row = tbl_wk_avg.drop(columns=["Cabang"]).mean().apply(_ceil_avg)
+            for _c in tbl_wk_avg.columns[1:]:
+                tbl_wk_avg[_c] = tbl_wk_avg[_c].apply(_ceil_avg)
             tbl_wk_avg = pd.concat([tbl_wk_avg, pd.DataFrame([{"Cabang": "RATA-RATA", **rata2_wk_row.to_dict()}])], ignore_index=True)
             st.dataframe(tbl_wk_avg, use_container_width=True, hide_index=True)
 
@@ -5271,10 +5289,11 @@ with tab4:
             tbl_avg = wk_month.pivot_table(index="Cabang", columns="Bulan", values="RataRataPerHari", aggfunc="sum", fill_value=0)
             tbl_avg = tbl_avg.reindex(columns=bulan_list)
             tbl_avg.columns = [BULAN_ID.get(int(b), str(b)) for b in tbl_avg.columns]
-            tbl_avg = tbl_avg.round(0).astype(int)
             tbl_avg = tbl_avg.reset_index()
             tbl_avg = _walkin_ordered(tbl_avg)
-            rata2_row = tbl_avg.drop(columns=["Cabang"]).mean().round(0).astype(int)
+            rata2_row = tbl_avg.drop(columns=["Cabang"]).mean().apply(_ceil_avg)
+            for _c in tbl_avg.columns[1:]:
+                tbl_avg[_c] = tbl_avg[_c].apply(_ceil_avg)
             tbl_avg = pd.concat([tbl_avg, pd.DataFrame([{"Cabang": "RATA-RATA", **rata2_row.to_dict()}])], ignore_index=True)
             st.dataframe(tbl_avg, use_container_width=True, hide_index=True)
 
