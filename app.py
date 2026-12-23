@@ -170,17 +170,44 @@ def github_delete_file(path: str, message: str = None):
         return False
 
 
-def github_download_file(path: str, local_path: str):
+def github_download_file(path: str, local_path: str, expected_size=None):
+    """Download satu file dari GitHub.
+    PENTING: Contents API hanya mengisi field "content" untuk file <= 1 MB;
+    untuk file lebih besar "content" kosong. Dulu kosong itu tetap ditulis ->
+    file faktur/pengiriman besar jadi file KOSONG di server (walk-in Beli
+    Langsung hilang, cabang hilang). Sekarang: kalau content kosong, ambil
+    isi asli lewat media type raw / download_url, dan JANGAN pernah menulis
+    file kosong atau yang ukurannya tidak sesuai."""
     token, repo, branch = _gh_config()
     url = f"https://api.github.com/repos/{repo}/contents/{path}"
     try:
-        r = _gh_get(url, params={"ref": branch}, timeout=15)
+        content = b""
+        r = _gh_get(url, params={"ref": branch}, timeout=30)
         if r.status_code == 200:
-            content = base64.b64decode(r.json()["content"])
-            os.makedirs(os.path.dirname(local_path), exist_ok=True)
-            with open(local_path, "wb") as f:
-                f.write(content)
-            return True
+            j = r.json()
+            if j.get("content") and j.get("encoding") == "base64":
+                content = base64.b64decode(j["content"])
+            if expected_size is None:
+                expected_size = j.get("size")
+            if not content or (expected_size and len(content) != expected_size):
+                h = dict(_gh_headers()); h["Accept"] = "application/vnd.github.raw"
+                rr = requests.get(url, headers=h, params={"ref": branch}, timeout=120)
+                if rr.status_code == 401:
+                    rr = requests.get(url, headers={"Accept": "application/vnd.github.raw"}, params={"ref": branch}, timeout=120)
+                if rr.status_code == 200 and rr.content:
+                    content = rr.content
+                elif j.get("download_url"):
+                    rr = requests.get(j["download_url"], timeout=120)
+                    if rr.status_code == 200:
+                        content = rr.content
+        if not content or (expected_size and len(content) != expected_size):
+            return False
+        os.makedirs(os.path.dirname(local_path), exist_ok=True)
+        tmp = local_path + ".part"
+        with open(tmp, "wb") as f:
+            f.write(content)
+        os.replace(tmp, local_path)
+        return True
     except Exception:
         pass
     return False
@@ -268,7 +295,10 @@ def _prepare_runtime_data():
         for fn in files:
             src, dst = os.path.join(root, fn), os.path.join(dst_dir, fn)
             try:
-                if not os.path.exists(dst) or os.path.getmtime(src) > os.path.getmtime(dst):
+                # salin juga kalau ukuran beda (mis. file kosong/rusak sisa
+                # download lama yang gagal) - repo adalah salinan yang benar.
+                if (not os.path.exists(dst) or os.path.getmtime(src) > os.path.getmtime(dst)
+                        or os.path.getsize(src) != os.path.getsize(dst)):
                     shutil.copy2(src, dst)
             except OSError:
                 pass
@@ -303,7 +333,7 @@ def sync_data_from_github():
             stale = (remote_dir in _MIRRORED_DIRS and os.path.exists(local_path)
                      and size is not None and os.path.getsize(local_path) != size)
             if not os.path.exists(local_path) or stale:
-                github_download_file(f"{remote_dir}/{fname}", local_path)
+                github_download_file(f"{remote_dir}/{fname}", local_path, expected_size=size)
         if remote_dir in _MIRRORED_DIRS and os.path.isdir(local_dir):
             for fname in os.listdir(local_dir):
                 fpath = os.path.join(local_dir, fname)
@@ -374,7 +404,7 @@ CACHE_DATA_DIR = os.path.join(_RUNTIME_DATA_DIR, "_cache")
 # GitHub otomatis dianggap usang dan di-parse ulang dari Excel - bukan cuma
 # dipakai apa adanya walau isinya sudah tidak sesuai app.py yang baru.
 MAIN_DATA_SCHEMA_VERSION = 8
-WALKIN_SCHEMA_VERSION = 5
+WALKIN_SCHEMA_VERSION = 6
 
 
 def _cache_paths(name: str):
@@ -4650,7 +4680,7 @@ if _GH_OK:
 else:
     st.sidebar.error(f"⚠️ Backup GitHub TIDAK AKTIF\n\n{_GH_MSG}")
 
-st.sidebar.caption("Versi app: 22 Des 2026 — cek data walk-in + aturan MC")
+st.sidebar.caption("Versi app: 23 Des 2026 — perbaikan download file besar dari GitHub")
 st.sidebar.markdown("## 📂 Upload Data")
 
 with st.sidebar.expander("📊 Data Omset (Faktur Penjualan)", expanded=False):
