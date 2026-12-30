@@ -93,7 +93,7 @@ def add_sales_table(x, sst_lookup=None):
     # Selalu ditulis ulang (idempoten): setelah file disimpan Excel, teks berubah jadi
     # shared string & id gaya di-renumber, jadi deteksi teks tidak bisa diandalkan.
     existed = SALES_MARK in x
-    FP="'Faktur Penjualan'!"; AN,AP,AS,AT=[f"{FP}${c}$2:${c}$95212" for c in ('AN','AP','AS','AT')]
+    FP="'Faktur Penjualan'!"; AN,AP,AS,AT=[f"{FP}${c}$2:${c}${MAXR}" for c in ('AN','AP','AS','AT')]
     def tcell(ref,s,t): return f'<c r="{ref}" s="{s}" t="inlineStr"><is><t xml:space="preserve">{html.escape(t,quote=False)}</t></is></c>'
     def fcell(ref,s,f): return f'<c r="{ref}" s="{s}"><f>{html.escape(f,quote=False)}</f></c>'
     def ncell(ref,s,v): return f'<c r="{ref}" s="{s}"><v>{v}</v></c>'
@@ -144,7 +144,7 @@ def rebuild_omset_bulanan(x, qs, maxd):
     """Hapus isi lama, buat kotak per bulan (kuartal berjalan s/d bulan data terakhir):
     judul bulan, header HARI | TANGGAL | 18 cabang | TOTAL, omset per tanggal (SUMIFS ke
     Faktur Penjualan), baris TOTAL per bulan. Gaya mengikuti kotak buatan user (Mei/Juni 2025)."""
-    FP="'Faktur Penjualan'!"; AN,A,B=[f"{FP}${c}$2:${c}$95212" for c in ('AN','A','B')]
+    FP="'Faktur Penjualan'!"; AN,A,B=[f"{FP}${c}$2:${c}${MAXR}" for c in ('AN','A','B')]
     cab=list(CABANG.values()); c0=4; cl=c0+len(cab)-1; ct=cl+1   # D .. U, V
     LC=col(cl); TC=col(ct)
     rows=[]; merges=[]; r=4
@@ -239,6 +239,9 @@ def load_sales_override():
                 m[(r['kode_cabang'].zfill(3), r['no_faktur'].strip())]=r['sales'].strip()
     return m
 
+MAXR=150000
+RNG_RE=re.compile(r"(Faktur Penjualan(?:'|&apos;)!\$[A-Z]{1,3}\$2:\$[A-Z]{1,3}\$)(?:95212|1[0-4]\d{4})(?!\d)")
+
 def read_branches(files, until=None):
     data=[]; summary=[]
     ovr=load_sales_override(); n_ovr=0
@@ -294,7 +297,7 @@ def build(dash, data, out):
     # hanya baris sentinel jauh di bawah (>= 1.000.000) yang dipertahankan.
     old_last=max([k for k in rows if k<1000000] or [1])
     end=max(75000,N+1,old_last)
-    if N+1>95212: print('PERINGATAN: data melebihi baris 95212 (range SUMIFS Detail Data Penjualan)!')
+    if N+1>MAXR: print(f'PERINGATAN: data melebihi baris {MAXR} (range SUMIFS Detail Data Penjualan)!')
     sst=zin.read('xl/sharedStrings.xml').decode('utf8')
     sis=re.findall(r'<si>(.*?)</si>',sst,flags=re.S); smap={}
     for i,s in enumerate(sis):
@@ -460,6 +463,16 @@ def build(dash, data, out):
         wbx,rels,ct,st,sheet_xml,newpath=add_pilar_sheet(zin,wbx,rels,ct)
         rep['xl/styles.xml']=st; added=True
     rep.update({'xl/workbook.xml':wbx,'[Content_Types].xml':ct,'xl/_rels/workbook.xml.rels':rels})
+    # Perluas range rumus 'Faktur Penjualan'!$X$2:$X$<n> lama (mis. 95212) ke MAXR
+    # supaya baris data cabang terakhir (Cimanggis) tidak terpotong saat data > 95rb baris.
+    n_rng=0
+    for it in zin.infolist():
+        f=it.filename
+        if not (f.startswith('xl/worksheets/sheet') and f.endswith('.xml')): continue
+        x=rep.get(f) or zin.read(f).decode('utf8')
+        x2,k=RNG_RE.subn(lambda m: m.group(1)+str(MAXR), x)
+        if k: rep[f]=x2; n_rng+=k
+    if n_rng: print(f'  range rumus Faktur Penjualan diperluas ke baris {MAXR}: {n_rng} referensi')
     zout=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED)
     for it in zin.infolist():
         if it.filename=='xl/calcChain.xml': continue
@@ -484,7 +497,7 @@ def add_pilar_sheet(zin,wbx,rels,ct):
     st=st.replace(m.group(0),f'<cellXfs count="{base+len(new)}">',1)
     i=st.index('</cellXfs>'); st=st[:i]+''.join(new)+st[i:]
     H,HT,PCT,PCTT,MH,LBL,LBLT,INP,NOTE,NUM,NUMT,TITLE=[str(base+k) for k in range(len(new))]
-    FP="'Faktur Penjualan'!"; AN,A,AR,AS=[f"{FP}${c}$2:${c}$95212" for c in ('AN','A','AR','AS')]
+    FP="'Faktur Penjualan'!"; AN,A,AR,AS=[f"{FP}${c}$2:${c}${MAXR}" for c in ('AN','A','AR','AS')]
     rows={}
     def put(ref,s,v=None,f=None):
         r=int(re.sub('[A-Z]','',ref)); c=re.sub(r'\d','',ref)
